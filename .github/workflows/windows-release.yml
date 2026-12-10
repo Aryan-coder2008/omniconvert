@@ -41,7 +41,7 @@ jobs:
             gh release create $tag --draft --verify-tag --title "OmniConvert $tag" --notes $notes --repo $env:GITHUB_REPOSITORY
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          gh release upload $tag ./dist/OmniConvert.exe --repo $env:GITHUB_REPOSITORY
+          gh release upload $tag ./dist/OmniConvert.exe --clobber --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gh release edit $tag --notes $notes --repo $env:GITHUB_REPOSITORY
 
@@ -57,6 +57,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - name: Build Android APK
@@ -69,7 +71,7 @@ jobs:
         run: |
           cp androidApp/build/outputs/apk/debug/androidApp-debug.apk OmniConvert.apk
           apk_hash=$(sha256sum OmniConvert.apk | cut -d ' ' -f 1)
-          gh release upload "$GITHUB_REF_NAME" ./OmniConvert.apk --repo "$GITHUB_REPOSITORY"
+          gh release upload "$GITHUB_REF_NAME" ./OmniConvert.apk --clobber --repo "$GITHUB_REPOSITORY"
           body=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
           body="${body}
 
