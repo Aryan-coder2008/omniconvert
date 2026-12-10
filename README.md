@@ -16,6 +16,24 @@ Offline-first local file conversion studio and CLI supporting **82 conversion, i
 
 ## Quickstart
 
+### Windows executable
+
+Download `OmniConvert.exe` from the repository's Releases page. Double-click it
+to open the local Studio, or run `OmniConvert.exe list` to use the CLI. Keep the
+console open while using the Studio.
+
+The executable bundles Python and the frontend. Tools that use FFmpeg, FFprobe,
+or 7-Zip still need those programs available on the PC.
+
+To build from source in Windows PowerShell with Python 3.12 x64:
+
+```powershell
+python -m pip install -r requirements-windows.txt
+.\scripts\build-windows.ps1
+```
+
+The executable is written to `dist\OmniConvert.exe`.
+
 ### Web Studio (`serve`)
 
 Starts a loopback-only HTTP server on `http://127.0.0.1:8765/` with per-process CSRF token injection (`X-Omni-Token`), same-origin checks, and isolated temporary download sessions:
