@@ -18,6 +18,14 @@ Studio opens at `http://127.0.0.1:8765/`. The executable includes Python. Instal
 
 ## Tool catalog
 
+## Android preview
+
+**[Download OmniConvert-Android-preview.apk](releases/OmniConvert-Android-preview.apk)** (debug-signed preview build).
+
+The Android project is in `androidApp/`. It currently provides a native image preview with **Image Inspect**, **Image Resize**, and **Image Format Convert** for one image at a time (up to 24 MB). It exports PNG, JPEG, or WebP. The Android build does not include the Windows Python, FFmpeg, or 7-Zip engines, so the full desktop tool catalog is not available in the APK yet.
+
+Open the repository in Android Studio and build the `androidApp` **debug** variant, or run `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`) from the repository root. The APK is created at `androidApp/build/outputs/apk/debug/androidApp-debug.apk`.
+
 | Category | Tools | What you can do |
 | :--- | ---: | :--- |
 | Images | 18 | Convert formats, resize, crop, compress to a target size, remove EXIF metadata, build contact sheets, and extract animation frames. |

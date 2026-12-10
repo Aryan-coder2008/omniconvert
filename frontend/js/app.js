@@ -193,6 +193,7 @@
     sheetInspectBtn: document.getElementById('sheet-inspect-btn'),
     sheetQueueNote: document.getElementById('sheet-queue-note'),
     sheetLocalPaths: document.getElementById('sheet-local-paths'),
+    localPathLabel: document.getElementById('local-path-label'),
     sheetInspectOut: document.getElementById('sheet-inspect-out'),
     sheetParams: document.getElementById('sheet-params'),
     sheetErr: document.getElementById('sheet-err'),
@@ -322,7 +323,13 @@
     const items = [];
     if (Array.isArray(result?.downloads)) {
       for (const entry of result.downloads) {
-        if (entry && entry.url) {
+        if (entry && entry.androidDataUrl) {
+          items.push({
+            name: entry.name || 'converted-image',
+            androidDataUrl: entry.androidDataUrl,
+            mime: entry.mime || 'application/octet-stream',
+          });
+        } else if (entry && entry.url) {
           items.push({
             name: entry.name || entry.filename || extractBaseName(entry.url),
             url: entry.url,
@@ -365,7 +372,17 @@
       const row = document.createElement('div');
       row.className = 'download-row';
       for (const item of links) {
-        if (item.url) {
+        if (item.androidDataUrl && window.OmniConvertAndroid?.isAndroid) {
+          const button = document.createElement('button');
+          button.className = 'download-link';
+          button.type = 'button';
+          button.textContent = `Save ${item.name}`;
+          button.addEventListener('click', () => {
+            const saved = window.OmniConvertAndroid.save(item.androidDataUrl, item.name, item.mime || 'application/octet-stream');
+            if (!saved) showError(`Could not prepare ${item.name} for saving.`);
+          });
+          row.appendChild(button);
+        } else if (item.url) {
           const link = document.createElement('a');
           link.className = 'download-link';
           link.href = item.url;
@@ -530,10 +547,24 @@
   }
 
   function getLocalPaths() {
+    if (window.OmniConvertAndroid?.isAndroid) return [];
     return String(dom.sheetLocalPaths.value || '')
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean);
+  }
+
+  function androidSelectedFile(item) {
+    if (!window.OmniConvertAndroid?.isAndroid) return Promise.resolve(null);
+    if (!item?.file || item.file.size > 24 * 1024 * 1024) {
+      return Promise.reject(new Error('Android image tools currently support files up to 24 MB.'));
+    }
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve({ dataUrl: String(reader.result), name: item.name });
+      reader.onerror = () => reject(new Error(`Could not read ${item.name}`));
+      reader.readAsDataURL(item.file);
+    });
   }
 
   function updateQueueSummary() {
@@ -1202,6 +1233,17 @@
   async function postRunRequest(tool, useBatch) {
     const params = buildEffectiveParams(tool);
     const localPaths = getLocalPaths();
+    if (window.OmniConvertAndroid?.isAndroid) {
+      if (state.queue.length !== 1) throw new Error('Select one file at a time in the Android edition.');
+      const item = await androidSelectedFile(state.queue[0]);
+      const response = JSON.parse(window.OmniConvertAndroid.run(tool.id, item.dataUrl, item.name, JSON.stringify(params)));
+      if (response.ok) {
+        const output = response.outputs[0];
+        const mime = output.data_url.slice(5, output.data_url.indexOf(';'));
+        response.downloads = [{ name: output.name, androidDataUrl: output.data_url, mime }];
+      }
+      return response;
+    }
     const endpoint = useBatch ? '/api/batch' : '/api/run';
 
     if (state.queue.length > 0) {
@@ -1287,10 +1329,23 @@
     dom.sheetInspectOut.hidden = false;
     dom.sheetInspectOut.textContent = 'Inspecting input...';
     try {
+      if (window.OmniConvertAndroid?.isAndroid) {
+        if (state.queue.length !== 1) throw new Error('Select one image at a time in the Android edition.');
+        const item = await androidSelectedFile(state.queue[0]);
+        const data = JSON.parse(window.OmniConvertAndroid.inspect(item.dataUrl, item.name));
+        if (!data.ok) throw new Error(data.error?.message || 'Inspection failed.');
+        dom.sheetInspectOut.textContent = JSON.stringify(data, null, 2);
+        return;
+      }
       let res;
       if (state.queue.length > 0) {
         const form = new FormData();
-        form.append('files', state.queue[0].file, state.queue[0].name);
+        for (const item of state.queue) {
+          form.append('files', item.file, item.name);
+        }
+        if (localPaths.length) {
+          form.append('local_paths', JSON.stringify(localPaths));
+        }
         res = await fetch('/api/inspect', {
           method: 'POST',
           headers: authHeaders(),
@@ -1319,6 +1374,24 @@
     state.toolsError = '';
     renderGrid();
     try {
+      if (window.OmniConvertAndroid?.isAndroid) {
+        dom.localPathLabel.hidden = true;
+        dom.sheetLocalPaths.hidden = true;
+        const payload = JSON.parse(window.OmniConvertAndroid.listTools());
+        state.tools = (payload.tools || []).map(normalizeTool);
+        if (!state.tools.some((t) => t.id === state.selectedId) && state.tools.length) state.selectedId = state.tools[0].id;
+        state.toolsLoading = false;
+        dom.openSearch.setAttribute('aria-label', `Search ${state.tools.length} tools`);
+        renderCats();
+        renderGrid();
+        positionCatUnderline(true);
+        syncSheet();
+        renderQuickNodes();
+        positionSlider(true);
+        return;
+      }
+      dom.localPathLabel.hidden = false;
+      dom.sheetLocalPaths.hidden = false;
       const res = await fetch('/api/tools');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = await res.json();
@@ -1347,6 +1420,12 @@
     state.healthError = '';
     renderHealth();
     try {
+      if (window.OmniConvertAndroid?.isAndroid) {
+        state.health = JSON.parse(window.OmniConvertAndroid.health());
+        state.healthLoading = false;
+        renderHealth();
+        return;
+      }
       const res = await fetch('/api/health');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state.health = await res.json();

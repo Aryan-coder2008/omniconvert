@@ -227,10 +227,13 @@ class TestOmniServer(unittest.TestCase):
         self.assertEqual(data["files"][0]["height"], 64)
         self.assertEqual(data["files"][1]["pages"], 2)
 
-        # Multipart inspect
+        # Inspect multiple uploads alongside a local input.
         body, ctype = _build_multipart(
-            {},
-            [("files", "up.png", png.read_bytes(), "image/png")],
+            {"local_paths": json.dumps([str(pdf)])},
+            [
+                ("files", "up.png", png.read_bytes(), "image/png"),
+                ("files", "second.png", png.read_bytes(), "image/png"),
+            ],
         )
         st, _, raw = self._request_raw(
             "POST",
@@ -241,8 +244,10 @@ class TestOmniServer(unittest.TestCase):
         self.assertEqual(st, 200)
         mp_data = json.loads(raw.decode("utf-8"))
         self.assertTrue(mp_data["ok"])
-        self.assertEqual(mp_data["files"][0]["name"], "up.png")
+        self.assertEqual(mp_data["count"], 3)
+        self.assertEqual([item["name"] for item in mp_data["files"]], ["up.png", "second.png", pdf.name])
         self.assertEqual(mp_data["files"][0]["width"], 64)
+        self.assertEqual(mp_data["files"][2]["pages"], 2)
 
     def test_multipart_run_and_download_and_traversal_block(self) -> None:
         png = fixtures.make_png(self.tmp_path, "upload_me.png")

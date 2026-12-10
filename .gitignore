@@ -9,3 +9,9 @@ omniconvert_out/
 Thumbs.db
 /build/
 /dist/
+/.gradle/
+/local.properties
+/android/.gradle/
+/android/local.properties
+/android/**/build/
+/androidApp/build/

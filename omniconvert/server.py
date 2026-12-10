@@ -626,16 +626,14 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_inspect(self) -> None:
         _ensure_engines_loaded()
-        _, _, inputs, _, out_dir, in_dir = self._extract_run_inputs(require_tool=False)
-        session_dir = out_dir.parent if out_dir is not None else (in_dir.parent if in_dir is not None else None)
+        _, _, inputs, session_id, out_dir, _ = self._extract_run_inputs(require_tool=False)
         try:
             if not inputs:
                 raise ConversionError("INVALID_INPUT", "Provide at least one file or local_path to inspect")
             items = [_inspect_single_file(p) for p in inputs]
             self._send_json(HTTPStatus.OK, {"ok": True, "count": len(items), "files": items})
         finally:
-            if session_dir is not None and session_dir.exists():
-                shutil.rmtree(session_dir, ignore_errors=True)
+            self._cleanup_session(session_id, out_dir)
 
     def _cleanup_session(self, session_id: str | None, out_dir: Path | None) -> None:
         if session_id is not None and out_dir is not None:
