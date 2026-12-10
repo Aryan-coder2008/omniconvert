@@ -1,68 +1,69 @@
 # OmniConvert
 
-Offline-first local file conversion studio and CLI supporting **82 conversion, inspection, security, and batch utility tools** across 7 categories.
+**Convert, inspect, and batch-process files on your PC.**
 
-## Tool Families (82 Tools)
+OmniConvert brings **82 offline tools** into one Windows app. Use Studio in your browser for everyday conversions and batch jobs, or run the same tools from PowerShell.
 
-| Category | Count | Capabilities |
-| --- | ---: | --- |
-| **IMG** (Images) | 18 | Format convert (PNG/JPG/WEBP/AVIF/ICO/PDF), resize, target-KB compress, crop/pad, rotate/flip, tone, filters, OpenCV FX, watermark, frame, contact sheet, EXIF scrub, animation frames, palette, alpha mask, stitch/diff |
-| **PDF** (Documents) | 15 | PDF merge, split, reorder/rotate, duplex fix, text/image extract, compress, encrypt/decrypt, stamp/watermark, metadata edit; Markdown/RST/HTML/DOCX/PDF conversions |
-| **DATA** (Data & Sheets) | 14 | JSON/YAML/TOML/XML, CSV/TSV/JSONL, XLSX export/merge/split, INI/`.env`, pretty/minify/validate, tabular clean/dedup, SQLite import/export, structured diff, JSON Schema inference |
-| **VID** (Video) | 10 | Transcode, target-size compress, scale/FPS, trim, merge, audio extract, mute, GIF/WebP animation, keyframe extract, rotate/speed/SRT burn-in (via FFmpeg) |
-| **AUD** (Audio) | 8 | Format convert, trim, merge, resample/bitrate, loudness normalize, fade/tempo, ID3 tag edit/strip, waveform/spectrogram render (via FFmpeg) |
-| **ARC** (Archives & Fonts) | 7 | Create/extract/repack/encrypt/inspect ZIP, 7Z, TAR/GZ/BZ2/XZ, RAR; font convert & subset (TTF/OTF/WOFF/WOFF2) |
-| **SEC** (Security & Utils) | 10 | Encode/decode (Base64/Base32/Hex/URL), checksums (MD5/SHA/CRC32), AES-256-GCM file vault, text encoding/line endings, batch text transform, safe batch rename (undo), directory dedup (undo), split/rejoin, privacy metadata scrubber, multi-step pipelines |
+**[Download OmniConvert.exe for Windows x64](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.exe)**
 
-## Quickstart
+[Release notes and SHA-256 checksum](https://github.com/Aryan-coder2008/omniconvert/releases/latest) · [Tool catalog](#tool-catalog) · [Command line](#command-line) · [Build from source](#build-from-source)
 
-### Windows executable
+## Quick start
 
-Download `OmniConvert.exe` from the repository's Releases page. Double-click it
-to open the local Studio, or run `OmniConvert.exe list` to use the CLI. Keep the
-console open while using the Studio.
+1. Download and open `OmniConvert.exe`. Keep its console window open while you use Studio.
+2. Choose a tool and add your files. Use **Load Sample** to try a tool with an example file.
+3. Set your output options and run the conversion. Use the **Queue** to run multiple jobs together.
 
-The executable bundles Python and the frontend. Tools that use FFmpeg, FFprobe,
-or 7-Zip still need those programs available on the PC.
+Studio opens at `http://127.0.0.1:8765/`. The executable includes Python. Install **FFmpeg** and **FFprobe** for tools that process media, and **7-Zip** for tools that handle formats such as 7z and RAR. Check **Settings → Offline Engines** to see what OmniConvert found on your PC.
 
-To build from source in Windows PowerShell with Python 3.12 x64:
+## Tool catalog
+
+| Category | Tools | What you can do |
+| :--- | ---: | :--- |
+| Images | 18 | Convert formats, resize, crop, compress to a target size, remove EXIF metadata, build contact sheets, and extract animation frames. |
+| Documents | 15 | Merge, split, reorder, compress, and protect PDFs. Extract text and images or convert Markdown, reStructuredText, HTML, and DOCX with supported tools. |
+| Data and spreadsheets | 14 | Convert JSON, YAML, TOML, XML, and tabular data. Export Excel sheets, deduplicate rows, and import or export SQLite data. |
+| Video | 10 | Transcode, trim, join, resize, and mute clips. Extract audio and frames, burn in subtitles, or make GIF and WebP animations. |
+| Audio | 8 | Convert, trim, join, and resample tracks. Normalize loudness, edit tags, or render waveforms and spectrograms. |
+| Archives and fonts | 7 | Create, extract, inspect, and repack archives. Convert fonts or subset them to a smaller character set. |
+| Security and utilities | 10 | Verify checksums, encrypt files, scrub metadata, rename or deduplicate files in batches, and save repeatable pipelines. |
+
+Accepted inputs and output formats vary by tool. Run `inspect` to see the options for a specific tool.
+
+## Command line
+
+Run these examples in PowerShell from the folder containing `OmniConvert.exe`.
+
+```powershell
+# Find image tools that resize files
+.\OmniConvert.exe list --category IMG --query resize
+
+# Show accepted formats and options
+.\OmniConvert.exe inspect img_convert
+
+# Convert an image to WebP
+.\OmniConvert.exe run img_convert .\input.png --param format=WEBP --param quality=85 --out .\out
+```
+
+Add `--json` to `list`, `inspect`, or `run` for structured output in scripts.
+
+## Build from source
+
+Use **Python 3.12 x64** and Windows PowerShell. Run these commands from the repository root.
 
 ```powershell
 python -m pip install -r requirements-windows.txt
+python -m omniconvert serve
+```
+
+To package the app:
+
+```powershell
 .\scripts\build-windows.ps1
 ```
 
-The executable is written to `dist\OmniConvert.exe`.
+The build produces `dist\OmniConvert.exe`. To run the source test suite, install the optional command line engines listed above and run `python -m unittest discover -s tests -v`.
 
-### Web Studio (`serve`)
+## Where files are processed
 
-Starts a loopback-only HTTP server on `http://127.0.0.1:8765/` with per-process CSRF token injection (`X-Omni-Token`), same-origin checks, and isolated temporary download sessions:
-
-```bash
-python -m omniconvert serve
-python -m omniconvert serve --port 8765 --no-open
-```
-
-### CLI (`list`, `inspect`, `run`)
-
-```bash
-# List all tools or filter by category / keyword
-python -m omniconvert list
-python -m omniconvert list --category IMG --query resize
-
-# Inspect parameters for a specific tool
-python -m omniconvert inspect img_convert
-
-# Convert files or run parameter-only utilities
-python -m omniconvert run img_convert input.png --param format=WEBP --param quality=85 --out ./out
-python -m omniconvert run util_encode --param codec=base64 --param mode=encode --param text=hello --json
-```
-
-### Tests
-
-Run the server and CLI suite, or the full test suite across all engines:
-
-```bash
-python -m unittest tests.test_server_and_cli -v
-python -m unittest discover -s tests -v
-```
+OmniConvert processes files on your device. Studio uses a local server that listens only on the loopback interface. The CLI uses the same conversion tools directly.
