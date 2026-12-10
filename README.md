@@ -6,6 +6,8 @@ OmniConvert brings **82 offline tools** into one Windows app. Use Studio in your
 
 **[Download OmniConvert.exe for Windows x64](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.exe)**
 
+**[Download OmniConvert.apk for Android](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.apk)**
+
 [Release notes and SHA-256 checksum](https://github.com/Aryan-coder2008/omniconvert/releases/latest) · [Tool catalog](#tool-catalog) · [Command line](#command-line) · [Build from source](#build-from-source)
 
 ## Quick start
@@ -18,14 +20,6 @@ Studio opens at `http://127.0.0.1:8765/`. The executable includes Python. Instal
 
 ## Tool catalog
 
-## Android preview
-
-**[Download OmniConvert-Android-preview.apk](releases/OmniConvert-Android-preview.apk)** (debug-signed preview build).
-
-The Android project is in `androidApp/`. It currently provides a native image preview with **Image Inspect**, **Image Resize**, and **Image Format Convert** for one image at a time (up to 24 MB). It exports PNG, JPEG, or WebP. The Android build does not include the Windows Python, FFmpeg, or 7-Zip engines, so the full desktop tool catalog is not available in the APK yet.
-
-Open the repository in Android Studio and build the `androidApp` **debug** variant, or run `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`) from the repository root. The APK is created at `androidApp/build/outputs/apk/debug/androidApp-debug.apk`.
-
 | Category | Tools | What you can do |
 | :--- | ---: | :--- |
 | Images | 18 | Convert formats, resize, crop, compress to a target size, remove EXIF metadata, build contact sheets, and extract animation frames. |
@@ -37,6 +31,16 @@ Open the repository in Android Studio and build the `androidApp` **debug** varia
 | Security and utilities | 10 | Verify checksums, encrypt files, scrub metadata, rename or deduplicate files in batches, and save repeatable pipelines. |
 
 Accepted inputs and output formats vary by tool. Run `inspect` to see the options for a specific tool.
+
+## Android app
+
+<img src="assets/omniconvert-logo.png" alt="OmniConvert app icon" width="144">
+
+**[Download OmniConvert.apk](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.apk)** from the latest GitHub Release.
+
+The Android project is in `androidApp/`. It currently provides **Image Inspect**, **Image Resize**, and **Image Format Convert** for one image at a time (up to 24 MB). It exports PNG, JPEG, or WebP. The Android build does not include the Windows Python, FFmpeg, or 7-Zip engines, so the full desktop tool catalog is not available in the APK yet.
+
+Open the repository in Android Studio and build the `androidApp` **debug** variant, or run `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`) from the repository root. The APK is created at `androidApp/build/outputs/apk/debug/androidApp-debug.apk`.
 
 ## Command line
 

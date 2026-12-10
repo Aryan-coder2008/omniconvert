@@ -5,6 +5,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $repo
 try {
     python -m PyInstaller --noconfirm --onefile --name OmniConvert `
+        --icon (Join-Path $repo 'assets\omniconvert.ico') `
         --paths $repo --add-data "${repo}\frontend:frontend" `
         --collect-submodules omniconvert.engines --collect-data docutils `
         --collect-data docx --collect-submodules fontTools.ttLib.tables `
