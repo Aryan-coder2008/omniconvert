@@ -476,7 +476,8 @@
     const total = state.tools.length;
     dom.catTabs.innerHTML =
       '<div class="cat-underline" id="cat-underline" aria-hidden="true"></div>' +
-      CATS.map(([id, label]) => {
+      CATS.filter(([id]) => !window.OmniConvertAndroid?.isAndroid || id === 'all' ||
+        state.tools.some((tool) => tool.category === id)).map(([id, label]) => {
         const text = id === 'all' && total > 0 ? `${label} \u00b7 ${total}` : label;
         const selected = state.activeCat === id;
         return `<button class="cat-tab" type="button" role="tab" data-cat="${id}" aria-selected="${selected}" tabindex="${selected ? '0' : '-1'}">${escapeHtml(text)}</button>`;
@@ -500,7 +501,8 @@
     const targetDisplay = getActiveTargetDisplay();
     dom.heroStatus.innerHTML = `QUICK CONVERT &middot; <strong>${escapeHtml(targetDisplay)}</strong>`;
     dom.heroTitle.textContent = tool ? tool.name : 'Quick Pipeline';
-    dom.quickNodes.innerHTML = QUICK_TARGETS.map((q) => {
+    dom.quickNodes.innerHTML = QUICK_TARGETS.filter((q) => !window.OmniConvertAndroid?.isAndroid ||
+      (q.label !== '7Z' && state.tools.some((tool) => tool.id === q.tool))).map((q) => {
       const isActive = state.selectedId === q.tool && targetDisplay === q.label;
       return `<button class="fmt-node${isActive ? ' active' : ''}" type="button" data-quick-cat="${q.cat}" data-quick-tool="${q.tool}" data-quick-label="${q.label}" aria-pressed="${isActive}">${q.label}</button>`;
     }).join('');
@@ -519,14 +521,18 @@
 
     const activeTool = getSelectedTool();
     if (state.activeCat === 'all') {
-      dom.visualGrid.innerHTML = FAMILY_CARDS.map((fc) => {
+      dom.visualGrid.innerHTML = FAMILY_CARDS.filter((fc) => !window.OmniConvertAndroid?.isAndroid ||
+        state.tools.some((tool) => tool.category === fc.cat)).map((fc) => {
         const count =
           fc.cat === 'ARC'
             ? state.tools.filter((t) => t.category === 'ARC' || t.category === 'SEC').length
             : state.tools.filter((t) => t.category === fc.cat).length;
-        const meta = count > 0 ? `${count} tools \u00b7 ${fc.suffix}` : fc.suffix;
+        const android = window.OmniConvertAndroid?.isAndroid;
+        const suffix = android && fc.cat === 'ARC' ? 'ZIP, TAR, TTF, WOFF' : fc.suffix;
+        const art = android && fc.cat === 'ARC' ? fc.art.replace('7Z', 'ZIP') : fc.art;
+        const meta = count > 0 ? `${count} tools \u00b7 ${suffix}` : suffix;
         const selected = activeTool && activeTool.category === fc.cat;
-        return `<button class="widget-card${selected ? ' selected' : ''}" type="button" data-family-cat="${fc.cat}" data-family-tool="${fc.tool}"><div class="widget-preview">${fc.art}</div><div class="widget-foot"><div class="widget-name">${escapeHtml(fc.title)}</div><div class="widget-meta">${escapeHtml(meta)}</div></div></button>`;
+        return `<button class="widget-card${selected ? ' selected' : ''}" type="button" data-family-cat="${fc.cat}" data-family-tool="${fc.tool}"><div class="widget-preview">${art}</div><div class="widget-foot"><div class="widget-name">${escapeHtml(fc.title)}</div><div class="widget-meta">${escapeHtml(meta)}</div></div></button>`;
       }).join('');
       return;
     }
@@ -731,6 +737,7 @@
     }
     dom.sheetTitle.textContent = tool.name;
     dom.sheetDesc.textContent = tool.description;
+    dom.sheetInspectBtn.hidden = Boolean(window.OmniConvertAndroid?.isAndroid && tool.category !== 'IMG');
     dom.sheetAcceptsNote.textContent = tool.accepts.length
       ? `Accepts: ${tool.accepts.join(', ')}${tool.multi_input ? ' (multi-file)' : ''}`
       : 'Optional input files or parameter-only mode';
@@ -815,7 +822,7 @@
       },
     ];
 
-    dom.settingsEngines.innerHTML = rows
+    dom.settingsEngines.innerHTML = (window.OmniConvertAndroid?.isAndroid ? rows.slice(0, 1) : rows)
       .map(
         (r) =>
           `<div class="setting-row"><span>${escapeHtml(r.label)}</span><span class="ok-chip ${r.ok ? 'is-ok' : 'is-err'}">${escapeHtml(r.text)}</span></div>`
@@ -1234,14 +1241,29 @@
     const params = buildEffectiveParams(tool);
     const localPaths = getLocalPaths();
     if (window.OmniConvertAndroid?.isAndroid) {
+      if (!['img_convert', 'img_resize', 'img_inspect'].includes(tool.id)) {
+        const totalBytes = state.queue.reduce((sum, item) => sum + item.file.size, 0);
+        if (totalBytes > 24 * 1024 * 1024) throw new Error('Android jobs support up to 24 MB of input.');
+        const inputs = await Promise.all(state.queue.map(androidSelectedFile));
+        const response = JSON.parse(window.OmniConvertAndroid.runExtra(tool.id, JSON.stringify(inputs), JSON.stringify(params)));
+        if (response.ok) {
+          response.downloads = response.outputs.map((output) => ({
+            name: output.name,
+            androidDataUrl: output.data_url,
+            mime: output.data_url.slice(5, output.data_url.indexOf(';')),
+          }));
+        }
+        return response;
+      }
       if (state.queue.length !== 1) throw new Error('Select one file at a time in the Android edition.');
       const item = await androidSelectedFile(state.queue[0]);
       const response = JSON.parse(window.OmniConvertAndroid.run(tool.id, item.dataUrl, item.name, JSON.stringify(params)));
-      if (response.ok) {
+      if (response.ok && response.outputs?.length) {
         const output = response.outputs[0];
         const mime = output.data_url.slice(5, output.data_url.indexOf(';'));
         response.downloads = [{ name: output.name, androidDataUrl: output.data_url, mime }];
       }
+      if (tool.id === 'img_inspect' && response.ok) response.data = { files: response.files };
       return response;
     }
     const endpoint = useBatch ? '/api/batch' : '/api/run';
@@ -1288,7 +1310,9 @@
     const totalInputs = state.queue.length + localPaths.length;
     const requiresInput = tool.accepts.length > 0;
     if (requiresInput && totalInputs === 0) {
-      showError('No input files queued. Add files, enter a local path, or click Load Sample.');
+      showError(window.OmniConvertAndroid?.isAndroid
+        ? 'Add files or choose Load Sample.'
+        : 'No input files queued. Add files, enter a local path, or click Load Sample.');
       return;
     }
 
@@ -1377,7 +1401,12 @@
       if (window.OmniConvertAndroid?.isAndroid) {
         dom.localPathLabel.hidden = true;
         dom.sheetLocalPaths.hidden = true;
+        dom.settingsOutputDir.closest('.setting-row').hidden = true;
+        dom.swPreserve.closest('.setting-row').hidden = true;
         const payload = JSON.parse(window.OmniConvertAndroid.listTools());
+        if (window.OmniConvertAndroid.extraTools) {
+          payload.tools.push(...JSON.parse(window.OmniConvertAndroid.extraTools()));
+        }
         state.tools = (payload.tools || []).map(normalizeTool);
         if (!state.tools.some((t) => t.id === state.selectedId) && state.tools.length) state.selectedId = state.tools[0].id;
         state.toolsLoading = false;
@@ -1439,6 +1468,7 @@
   }
 
   async function fetchPresets() {
+    if (window.OmniConvertAndroid?.isAndroid) return;
     try {
       const res = await fetch('/api/presets');
       if (!res.ok) return;

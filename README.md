@@ -38,7 +38,7 @@ Accepted inputs and output formats vary by tool. Run `inspect` to see the option
 
 **[Download OmniConvert.apk](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.apk)** from the latest GitHub Release.
 
-The Android project is in `androidApp/`. It currently provides **Image Inspect**, **Image Resize**, and **Image Format Convert** for one image at a time (up to 24 MB). It exports PNG, JPEG, or WebP. The Android build does not include the Windows Python, FFmpeg, or 7-Zip engines, so the full desktop tool catalog is not available in the APK yet.
+OmniConvert for Android includes 45 offline tools for images, documents, spreadsheets, ZIP/TAR archives, fonts, and utilities. The app shows the formats available on Android. Android conversion jobs support up to 24 MB of input and output.
 
 Open the repository in Android Studio and build the `androidApp` **debug** variant, or run `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`) from the repository root. The APK is created at `androidApp/build/outputs/apk/debug/androidApp-debug.apk`.
 

@@ -66,6 +66,19 @@ class MainActivity : ComponentActivity() {
     }
 
     inner class AndroidBridge {
+        private val engine by lazy {
+            synchronized(com.chaquo.python.Python::class.java) {
+                if (!com.chaquo.python.Python.isStarted()) {
+                    com.chaquo.python.Python.start(com.chaquo.python.android.AndroidPlatform(this@MainActivity))
+                }
+            }
+            com.chaquo.python.Python.getInstance().getModule("android_engine")
+        }
+
+        @JavascriptInterface fun extraTools(): String = engine.callAttr("catalog").toString()
+
+        @JavascriptInterface fun runExtra(toolId: String, inputs: String, params: String): String =
+            engine.callAttr("run", toolId, inputs, params, cacheDir.absolutePath).toString()
         @JavascriptInterface fun isAndroid(): Boolean = true
 
         @JavascriptInterface fun save(dataUrl: String, name: String, mime: String): Boolean = try {
@@ -83,9 +96,9 @@ class MainActivity : ComponentActivity() {
             true
         } catch (_: Exception) { false }
 
-        @JavascriptInterface fun listTools(): String = """{"ok":true,"count":3,"tools":[{"id":"img_convert","name":"Image Format Convert","category":"IMG","description":"Convert common raster image formats","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif",".tif",".tiff"],"multi_input":false,"params":[{"name":"format","kind":"choice","default":"WEBP","choices":["PNG","JPG","WEBP","BMP","GIF","TIFF"]},{"name":"quality","kind":"int","default":90,"min":1,"max":100}]},{"id":"img_resize","name":"Image Resize","category":"IMG","description":"Resize images by width and height","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif",".tif",".tiff"],"multi_input":false,"params":[{"name":"width","kind":"int","default":512,"min":1,"max":12000},{"name":"height","kind":"int","default":512,"min":1,"max":12000}]},{"id":"img_inspect","name":"Image Inspect","category":"IMG","description":"Inspect image dimensions and format","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif",".tif",".tiff"],"multi_input":false,"params":[]}]}"""
+        @JavascriptInterface fun listTools(): String = """{"ok":true,"count":3,"tools":[{"id":"img_convert","name":"Image Format Convert","category":"IMG","description":"Convert common raster image formats","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif"],"multi_input":false,"params":[{"name":"format","kind":"choice","default":"WEBP","choices":["PNG","JPG","WEBP"]},{"name":"quality","kind":"int","default":90,"min":1,"max":100}]},{"id":"img_resize","name":"Image Resize","category":"IMG","description":"Resize images by width and height","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif"],"multi_input":false,"params":[{"name":"width","kind":"int","default":512,"min":1,"max":12000},{"name":"height","kind":"int","default":512,"min":1,"max":12000}]},{"id":"img_inspect","name":"Image Inspect","category":"IMG","description":"Inspect image dimensions and format","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif"],"multi_input":false,"params":[]}]}"""
 
-        @JavascriptInterface fun health(): String = """{"ok":true,"engines":{"python":false,"ffmpeg":false,"7z":false},"capabilities":{"android_images":true},"android":true}"""
+        @JavascriptInterface fun health(): String = """{"ok":true,"engines":{"python":true,"ffmpeg":false,"7z":false},"capabilities":{"android_images":true},"android":true}"""
 
         @JavascriptInterface fun inspect(dataUrl: String, name: String): String = try {
             val bitmap = decode(dataUrl)
