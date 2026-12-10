@@ -87,6 +87,8 @@ def _coerce_param(spec: ParamSpec, value: Any) -> Any:
             "INVALID_INPUT",
             f"Parameter '{spec.name}' must be one of {spec.choices}, got {value!r}",
         )
+    if spec.kind in ("str", "text", "password"):
+        return "" if value is None else str(value)
     return value
 
 
@@ -98,6 +100,12 @@ def _merge_params(spec: ToolSpec, raw: dict[str, Any] | None) -> dict[str, Any]:
     for name, param_spec in param_map.items():
         merged[name] = _coerce_param(param_spec, merged[name])
     return merged
+
+
+def _to_path(raw: Path | str) -> Path:
+    if isinstance(raw, str) and not raw.strip():
+        raise ConversionError("INVALID_INPUT", "Input path cannot be empty")
+    return Path(raw)
 
 
 def _validate_input_path(p: Path, accepts: tuple[str, ...]) -> Path:
@@ -125,9 +133,9 @@ def run_tool(
     if inputs is None:
         in_paths: list[Path] = []
     elif isinstance(inputs, (str, Path)):
-        in_paths = [Path(inputs)]
+        in_paths = [_to_path(inputs)]
     else:
-        in_paths = [Path(p) for p in inputs]
+        in_paths = [_to_path(p) for p in inputs]
 
     if spec.accepts:
         if not in_paths:
@@ -139,7 +147,7 @@ def run_tool(
         in_paths = [_validate_input_path(p, spec.accepts) for p in in_paths]
 
     merged_params = _merge_params(spec, params)
-    out_dir = Path(output_dir) if output_dir is not None else None
+    out_dir = Path(output_dir) if (output_dir is not None and str(output_dir).strip()) else None
 
     started = time.perf_counter()
     result = spec.runner(in_paths, merged_params, out_dir)

@@ -301,7 +301,7 @@ class TestRegistry(unittest.TestCase):
             return JobResult(True, "img.echo", [str(inputs[0])], {"params": dict(params)}, 0)
 
         def gen_runner(inputs: list[Path], params: dict, out_dir: Path | None) -> JobResult:
-            return JobResult(True, "util.gen", [], {"len": params["length"]}, 0)
+            return JobResult(True, "util.gen", [], {"len": params["length"], "secret": params["secret"]}, 0)
 
         t1 = ToolSpec(
             id="img.echo",
@@ -325,7 +325,10 @@ class TestRegistry(unittest.TestCase):
             description="Generates random token without input file",
             engine="stdlib",
             accepts=(),
-            params=(ParamSpec("length", "Length", "int", 16, min_val=4, max_val=64),),
+            params=(
+                ParamSpec("length", "Length", "int", 16, min_val=4, max_val=64),
+                ParamSpec("secret", "Secret", "password", ""),
+            ),
             runner=gen_runner,
             multi_input=True,
         )
@@ -380,9 +383,10 @@ class TestRegistry(unittest.TestCase):
             self.assertGreaterEqual(res.duration_ms, 10)
             self.assertEqual(res.data["params"], {"quality": 90, "strip": True, "fmt": "png"})
 
-            gen_res = registry.run_tool("util.gen", [])
+            gen_res = registry.run_tool("util.gen", [], params={"secret": None})
             self.assertTrue(gen_res.ok)
             self.assertEqual(gen_res.data["len"], 16)
+            self.assertEqual(gen_res.data["secret"], "")
 
     def test_run_tool_directory_accepts_contract(self) -> None:
         dir_only = ToolSpec(
@@ -419,6 +423,11 @@ class TestRegistry(unittest.TestCase):
             with self.assertRaises(ConversionError) as c_file_to_dir:
                 registry.run_tool("util.dir_only", [png])
             self.assertEqual(c_file_to_dir.exception.code, "INVALID_INPUT")
+
+            for blank_in in ("", [""], ["   "]):
+                with self.assertRaises(ConversionError) as c_blank:
+                    registry.run_tool("util.dir_only", blank_in)
+                self.assertEqual(c_blank.exception.code, "INVALID_INPUT")
 
             with self.assertRaises(ConversionError) as c_missing:
                 registry.run_tool("util.dir_only", [base / "missing"])

@@ -1,4 +1,8 @@
 /* Theme overrides (mapped exclusively to tokens generated in design-tokens.css) */
+:root {
+  color-scheme: dark;
+}
+
 html[data-theme="blue"] {
   --color-accent: var(--themes-blue-accent);
   --color-accent-hover: var(--themes-blue-accent-hover);
@@ -38,6 +42,7 @@ html[data-theme="mono"] {
 }
 
 html[data-theme="light"] {
+  color-scheme: light;
   --color-bg-outer: var(--themes-light-bg-outer);
   --color-bg-canvas: var(--themes-light-bg-canvas);
   --color-bg-card: var(--themes-light-bg-card);
@@ -262,6 +267,33 @@ select:disabled,
   overflow-y: auto;
   overflow-x: hidden;
   padding: var(--space-stage-y) var(--header-pad-x) calc(var(--space-dock-clear) + env(safe-area-inset-bottom, 0px));
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-bg-well) transparent;
+}
+
+.views-stage::-webkit-scrollbar,
+.sheet-card::-webkit-scrollbar,
+.modal-list::-webkit-scrollbar {
+  width: var(--space-1-5);
+}
+
+.views-stage::-webkit-scrollbar-track,
+.sheet-card::-webkit-scrollbar-track,
+.modal-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.views-stage::-webkit-scrollbar-thumb,
+.sheet-card::-webkit-scrollbar-thumb,
+.modal-list::-webkit-scrollbar-thumb {
+  background: var(--color-bg-well);
+  border-radius: var(--radius-pill);
+}
+
+.views-stage::-webkit-scrollbar-thumb:hover,
+.sheet-card::-webkit-scrollbar-thumb:hover,
+.modal-list::-webkit-scrollbar-thumb:hover {
+  background: var(--color-border-control);
 }
 
 .view-pane {
@@ -575,7 +607,7 @@ select:disabled,
 /* Minimal sunken preview graphics inside family cards */
 .art-svg-curve {
   width: 100%;
-  height: var(--art-curve-h, var(--space-14));
+  height: var(--widget-art-h);
 }
 
 .art-doc-stack {
@@ -973,6 +1005,12 @@ select:disabled,
   flex-direction: column;
   gap: var(--space-3-5);
   animation: sheetIn var(--motion-dur-view) var(--motion-ease-out);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-bg-well) transparent;
+}
+
+.sheet-card > * {
+  flex-shrink: 0;
 }
 
 .sheet-head {
@@ -992,7 +1030,10 @@ select:disabled,
 
 .subtools-row {
   display: flex;
+  align-items: center;
   gap: var(--space-1-5);
+  min-height: var(--btn-min-height);
+  flex-shrink: 0;
   overflow-x: auto;
   scrollbar-width: none;
   padding-bottom: var(--space-0-5);
@@ -1126,6 +1167,14 @@ select:disabled,
   gap: var(--space-1-5);
 }
 
+.param-controls-top {
+  margin-top: var(--space-2);
+}
+
+.param-input-top {
+  margin-top: var(--space-1-5);
+}
+
 .seg-pill {
   border: var(--border-thin) solid var(--color-border-control);
   background: var(--color-bg-card);
@@ -1212,6 +1261,7 @@ select:disabled,
   top: var(--dock-pad);
   bottom: var(--dock-pad);
   left: var(--dock-pad);
+  pointer-events: none;
   border-radius: var(--radius-pill);
   background: var(--color-accent);
   z-index: var(--z-base);
@@ -1340,6 +1390,8 @@ select:disabled,
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-bg-well) transparent;
 }
 
 .modal-tool-card {
@@ -1423,6 +1475,10 @@ select:disabled,
   .pill-filter,
   .seg-pill,
   .subtool-chip {
+    min-height: var(--btn-min-height-mobile);
+  }
+
+  .subtools-row {
     min-height: var(--btn-min-height-mobile);
   }
 
