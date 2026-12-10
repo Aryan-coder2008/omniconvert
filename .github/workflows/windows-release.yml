@@ -62,7 +62,7 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
       - name: Build Android APK
-        run: ./gradlew --no-daemon assembleDebug
+        run: bash ./gradlew --no-daemon assembleDebug
       - name: Upload APK and publish release
         env:
           GH_TOKEN: ${{ github.token }}
