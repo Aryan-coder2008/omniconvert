@@ -231,7 +231,7 @@ class TestOmniServer(unittest.TestCase):
             })
             self.assertEqual(status, 200)
             location, = result["output_locations"]
-            self.assertEqual(location["folder"], str(out_dir))
+            self.assertEqual(Path(location["folder"]), out_dir.resolve())
             status, _ = self._post_json("/api/show-output", {"id": location["id"]}, {"X-Omni-Token": "wrong"})
             self.assertEqual(status, 403)
             status, _ = self._post_json("/api/show-output", {"id": str(png)})
@@ -239,7 +239,7 @@ class TestOmniServer(unittest.TestCase):
             show_folder.assert_not_called()
             status, result = self._post_json("/api/show-output", {"id": location["id"]})
             self.assertEqual((status, result), (200, {"ok": True}))
-            show_folder.assert_called_once_with(str(out_dir))
+            show_folder.assert_called_once_with(str(out_dir.resolve()))
 
     def test_inspect_multipart_and_local_paths(self) -> None:
         png = fixtures.make_png(self.tmp_path, "inspect_sample.png")
