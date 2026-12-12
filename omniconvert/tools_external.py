@@ -57,6 +57,8 @@ def find_binary(name: str) -> str | None:
             pf / "NanaZip" / exe,
             pf / "ffmpeg" / "bin" / exe,
             pf / "FFmpeg" / "bin" / exe,
+            pf / "LibreOffice" / "program" / exe,
+            pf / "Calibre2" / exe,
         ])
     for cand in candidates:
         if cand.is_file():

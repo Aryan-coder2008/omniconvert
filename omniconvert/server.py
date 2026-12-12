@@ -28,7 +28,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 from omniconvert.models import ConversionError, ensure_inside, require_valid_file
-from omniconvert.registry import TOOLS, get_tool, list_tools, load_all_engines, run_tool
+from omniconvert.registry import get_tool, list_tools, load_all_engines, run_tool
 from omniconvert.tools_external import find_binary, run_cmd
 
 DEFAULT_HOST = "127.0.0.1"
@@ -36,6 +36,7 @@ DEFAULT_PORT = 8765
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 _SESSION_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _ENGINE_LOCK = threading.Lock()
+_ENGINES_LOADED = False
 _PRESETS_LOCK = threading.Lock()
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".tif", ".ico"}
 _ARCHIVE_EXTS = {".zip", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".rar"}
@@ -55,11 +56,13 @@ _MIME_OVERRIDES = {
 
 
 def _ensure_engines_loaded() -> None:
-    if TOOLS:
+    global _ENGINES_LOADED
+    if _ENGINES_LOADED:
         return
     with _ENGINE_LOCK:
-        if not TOOLS:
+        if not _ENGINES_LOADED:
             load_all_engines()
+            _ENGINES_LOADED = True
 
 
 def _guess_mime(path: Path) -> str:

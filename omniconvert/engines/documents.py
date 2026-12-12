@@ -565,6 +565,51 @@ def _run_pdf_pages(inputs: list[Path], params: dict[str, Any], out_dir: Path | N
     return JobResult(True, "pdf_pages", [str(out_path)], {"action": action, "pages_out": len(writer.pages), "angle": angle})
 
 
+def _run_pdf_crop(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    src = inputs[0]
+    writer = PdfWriter(clone_from=_open_pdf(src))
+    targets = _parse_page_ranges(params["pages"], len(writer.pages), allow_all=True)
+    for index in set(targets):
+        box = writer.pages[index].cropbox
+        left = float(box.left) + params["left"]
+        bottom = float(box.bottom) + params["bottom"]
+        right = float(box.right) - params["right"]
+        top = float(box.top) - params["top"]
+        if left >= right or bottom >= top:
+            raise ConversionError("INVALID_INPUT", f"The margins leave no visible area on page {index + 1}.")
+        box.lower_left = left, bottom
+        box.upper_right = right, top
+    dest = safe_out_path(src, out_dir, ".pdf", "_cropped")
+    _write_pdf_atomic(writer, dest)
+    return JobResult(True, "pdf_crop", [str(dest)])
+
+
+def _run_pdf_form_fill(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    src = inputs[0]
+    reader = _open_pdf(src)
+    fields = reader.get_fields() or {}
+    if not fields:
+        raise ConversionError("INVALID_INPUT", "This PDF has no interactive AcroForm fields.")
+    try:
+        values = json.loads(params["values"])
+    except json.JSONDecodeError as exc:
+        raise ConversionError("INVALID_INPUT", f"Invalid JSON for form values: {exc.msg}") from exc
+    if not isinstance(values, dict) or not values or not all(isinstance(value, str) for value in values.values()):
+        raise ConversionError("INVALID_INPUT", "Provide a JSON object with field names and string values.")
+    for name in values:
+        if name not in fields:
+            names = ", ".join(fields)[:400]
+            raise ConversionError("INVALID_INPUT", f"Unknown field '{name}'. Available fields: {names}")
+        if fields[name].get("/FT") not in ("/Tx", "/Ch"):
+            raise ConversionError("INVALID_INPUT", f"Field '{name}' is not a text or choice field.")
+
+    writer = PdfWriter(clone_from=reader)
+    writer.update_page_form_field_values(None, values, auto_regenerate=False)
+    dest = safe_out_path(src, out_dir, ".pdf", "_filled")
+    _write_pdf_atomic(writer, dest)
+    return JobResult(True, "pdf_form_fill", [str(dest)], {"fields_updated": list(values)})
+
+
 def _run_pdf_duplex_fix(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
     mode = params["mode"]
     rev_even = parse_bool(params["reverse_even"])
@@ -1141,6 +1186,31 @@ DOCUMENT_TOOLS: tuple[ToolSpec, ...] = (
         runner=_run_pdf_pages,
     ),
     ToolSpec(
+        id="pdf_crop",
+        category="PDF",
+        name="Crop PDF Pages",
+        description="Trim the visible page area by margins in PDF points, measured before any page rotation.",
+        engine="pypdf",
+        accepts=(".pdf",),
+        params=(
+            ParamSpec("pages", "Target pages", "str", "all"),
+            *(ParamSpec(side, f"{side.title()} margin (points)", "float", 18, min_val=0, max_val=10000)
+              for side in ("left", "right", "top", "bottom")),
+        ),
+        runner=_run_pdf_crop,
+    ),
+    ToolSpec(
+        id="pdf_form_fill",
+        category="PDF",
+        name="Fill PDF Form",
+        description="Fill text and choice fields in an interactive PDF form and save a copy.",
+        engine="pypdf",
+        accepts=(".pdf",),
+        params=(ParamSpec("values", "Form values (JSON)", "str", "{}",
+                          help='Use the form field name as the key, such as {"FullName":"Alex"}.'),),
+        runner=_run_pdf_form_fill,
+    ),
+    ToolSpec(
         id="pdf_duplex_fix",
         category="PDF",
         name="Reverse / Duplex Fix",
@@ -1307,7 +1377,7 @@ DOCUMENT_TOOLS: tuple[ToolSpec, ...] = (
 
 
 def register_documents() -> list[ToolSpec]:
-    """Register all 15 PDF and Document tools in the central registry."""
+    """Register PDF and document tools in the central registry."""
     return register_many(DOCUMENT_TOOLS)
 
 

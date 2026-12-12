@@ -1,10 +1,15 @@
 package dev.omniconvert.app
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -13,15 +18,20 @@ import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.IntentCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.Base64
+import java.nio.ByteBuffer
+import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var fileSelection: ValueCallback<Array<Uri>>? = null
+    private val sharedInputs = ConcurrentLinkedQueue<Uri>()
     private lateinit var webView: WebView
     private val openFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         fileSelection?.onReceiveValue(uris?.toTypedArray())
@@ -42,6 +52,12 @@ class MainActivity : ComponentActivity() {
             webViewClient = object : WebViewClientCompat() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = assetLoader.shouldInterceptRequest(request.url)
                 override fun shouldInterceptRequest(view: WebView, url: String) = assetLoader.shouldInterceptRequest(Uri.parse(url))
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    request.url.scheme != "https" || request.url.host != "appassets.androidplatform.net"
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    if (url == "https://appassets.androidplatform.net/assets/index.html") notifySharedInputs()
+                }
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
@@ -59,10 +75,36 @@ class MainActivity : ComponentActivity() {
             addJavascriptInterface(AndroidBridge(), "OmniConvertAndroid")
         }
         setContentView(webView)
+        collectSharedInputs(intent)
         webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (webView.canGoBack()) webView.goBack() else finish() }
         })
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        collectSharedInputs(intent)
+        notifySharedInputs()
+    }
+
+    private fun collectSharedInputs(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        val uris = when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE ->
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> emptyList()
+        }
+        val items = if (uris.isEmpty()) intent.clipData?.let { clip ->
+            (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+        }.orEmpty() else uris
+        val remaining = (20 - sharedInputs.size).coerceAtLeast(0)
+        sharedInputs.addAll(items.filter { it.scheme == "content" }.take(remaining))
+    }
+
+    private fun notifySharedInputs() {
+        if (sharedInputs.isNotEmpty()) webView.evaluateJavascript("window.omniImportSharedFiles?.()", null)
     }
 
     inner class AndroidBridge {
@@ -77,12 +119,59 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface fun extraTools(): String = engine.callAttr("catalog").toString()
 
+        @JavascriptInterface fun readSharedInput(maxBytes: Int): String {
+            val uri = sharedInputs.poll() ?: return "null"
+            return try {
+                val limit = maxBytes.coerceIn(0, 24 * 1024 * 1024)
+                require(limit > 0) { "Shared files are limited to 24 MB in total." }
+                val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "shared-file"
+                val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                val bytes = requireNotNull(contentResolver.openInputStream(uri)) { "Could not open the shared file." }
+                    .use { source ->
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = source.read(buffer)
+                            if (count < 0) break
+                            require(output.size() + count <= limit) { "Shared files are limited to 24 MB in total." }
+                            output.write(buffer, 0, count)
+                        }
+                        output.toByteArray()
+                    }
+                val data = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                JSONObject().put("name", name).put("mime", mime).put("base64", data).toString()
+            } catch (error: Exception) {
+                JSONObject().put("error", error.message ?: "Could not import a shared file.").toString()
+            }
+        }
+
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+        @JavascriptInterface fun mediaTools(): String = AndroidMedia(applicationContext).catalog()
+
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+        @JavascriptInterface fun runMedia(toolId: String, dataUrl: String, name: String, params: String): String = try {
+            AndroidMedia(applicationContext).run(toolId, dataUrl, name, params) { folder, fps ->
+                engine.callAttr("encode_gif", folder.absolutePath, fps)
+            }
+        } catch (error: Exception) {
+            failure(error.cause as? Exception ?: error)
+        }
+
+        @JavascriptInterface fun documentTools(): String = AndroidDocuments(applicationContext).catalog()
+
+        @JavascriptInterface fun runDocument(toolId: String, dataUrl: String, name: String, params: String): String = try {
+            AndroidDocuments(applicationContext).run(toolId, dataUrl, name, params)
+        } catch (error: Exception) {
+            failure(error.cause as? Exception ?: error)
+        }
+
         @JavascriptInterface fun runExtra(toolId: String, inputs: String, params: String): String =
             engine.callAttr("run", toolId, inputs, params, cacheDir.absolutePath).toString()
         @JavascriptInterface fun isAndroid(): Boolean = true
 
         @JavascriptInterface fun save(dataUrl: String, name: String, mime: String): Boolean = try {
-            val bytes = Base64.getDecoder().decode(dataUrl.substringAfter("base64,"))
+            val bytes = Base64.decode(dataUrl.substringAfter("base64,"), Base64.DEFAULT)
             val uri = writeOutput(bytes, mime, safeFileName(name))
             mainHandler.post {
                 val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -100,8 +189,17 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface fun health(): String = """{"ok":true,"engines":{"python":true,"ffmpeg":false,"7z":false},"capabilities":{"android_images":true},"android":true}"""
 
+        @JavascriptInterface fun additionalImageExtensions(): String {
+            val formats = org.json.JSONArray()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && ImageDecoder.isMimeTypeSupported("image/heif")) {
+                formats.put(".heic").put(".heif")
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) formats.put(".avif")
+            return formats.toString()
+        }
+
         @JavascriptInterface fun inspect(dataUrl: String, name: String): String = try {
-            val bitmap = decode(dataUrl)
+            val bitmap = decode(dataUrl, name)
             inspectBitmap(bitmap, name)
         } catch (e: Exception) { failure(e) }
 
@@ -111,7 +209,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun run(toolId: String, dataUrl: String, name: String, paramsJson: String): String {
             return try {
             val params = org.json.JSONObject(paramsJson)
-            val source = decode(dataUrl)
+            val source = decode(dataUrl, name)
             val bitmap = when (toolId) {
                 "img_resize" -> {
                     val width = params.optInt("width", 512).coerceIn(1, 12000)
@@ -134,16 +232,26 @@ class MainActivity : ComponentActivity() {
             val bytes = ByteArrayOutputStream().use { out -> bitmap.compress(compressFormat, params.optInt("quality", 90), out); out.toByteArray() }
             val base = name.substringBeforeLast('.', name)
             val ext = when (format) { "JPG", "JPEG" -> "jpg"; "PNG" -> "png"; else -> "webp" }
-            val encoded = Base64.getEncoder().encodeToString(bytes)
+            val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
             """{"ok":true,"tool_id":${quote(toolId)},"outputs":[{"name":${quote("$base.$ext")},"data_url":${quote("data:$mime;base64,$encoded")}}],"duration_ms":0}"""
             } catch (e: Exception) { failure(e) }
         }
 
-        private fun decode(dataUrl: String): android.graphics.Bitmap {
+        private fun decode(dataUrl: String, name: String): android.graphics.Bitmap {
             val encoded = dataUrl.substringAfter("base64,", "")
             require(encoded.isNotEmpty()) { "The selected file is empty or could not be read" }
-            val bytes = Base64.getDecoder().decode(encoded)
+            val bytes = Base64.decode(encoded, Base64.DEFAULT)
             require(bytes.size <= 24 * 1024 * 1024) { "Android image tools currently support inputs up to 24 MB" }
+            val format = name.substringAfterLast('.', "").lowercase()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && format in listOf("heic", "heif", "avif")) {
+                val source = ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    require(info.size.width.toLong() * info.size.height <= 24_000_000L) {
+                        "Select an image under 24 megapixels."
+                    }
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                }
+            }
             return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: throw IllegalArgumentException("Unsupported or corrupt image")
         }
@@ -153,7 +261,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun writeOutput(bytes: ByteArray, mime: String, name: String): Uri {
-        val dir = java.io.File(cacheDir, "converted").apply { mkdirs() }
+        val dir = java.io.File(cacheDir, "converted/" + UUID.randomUUID()).apply { mkdirs() }
         val target = java.io.File(dir, name)
         target.writeBytes(bytes)
         val authority = "$packageName.files"

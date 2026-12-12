@@ -1,4 +1,4 @@
-"""Comprehensive unit tests for all 15 PDF and Document tools."""
+"""Unit tests for PDF and document tools."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ EXPECTED_DOC_TOOL_IDS = (
     "pdf_merge",
     "pdf_split",
     "pdf_pages",
+    "pdf_crop",
+    "pdf_form_fill",
     "pdf_duplex_fix",
     "pdf_extract_text",
     "pdf_extract_images",
@@ -73,7 +75,6 @@ class TestDocumentsEngine(unittest.TestCase):
 
     def test_00_registration_and_error_guards(self) -> None:
         specs = documents.register_documents()
-        self.assertEqual(len(specs), 15)
         self.assertEqual(tuple(s.id for s in specs), EXPECTED_DOC_TOOL_IDS)
         for spec in specs:
             self.assertEqual(spec.category, "PDF")

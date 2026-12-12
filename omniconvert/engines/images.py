@@ -10,8 +10,6 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import cv2
-import numpy as np
 from PIL import (
     ExifTags,
     Image,
@@ -503,6 +501,8 @@ def _run_tone(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) 
 
 
 def _run_filter(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    import numpy as np
+
     src = inputs[0]
     im = _open_image(src)
     flt = params["filter"]
@@ -538,6 +538,9 @@ def _run_filter(inputs: list[Path], params: dict[str, Any], out_dir: Path | None
 
 
 def _run_cv_fx(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    import cv2
+    import numpy as np
+
     src = inputs[0]
     im = _open_image(src)
     rgb, alpha = _split_alpha(im)
@@ -882,6 +885,8 @@ def _run_palette(inputs: list[Path], params: dict[str, Any], out_dir: Path | Non
 
 
 def _run_alpha(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    import numpy as np
+
     src = inputs[0]
     im = _open_image(src)
     col = _parse_color(params["color"])
@@ -908,6 +913,8 @@ def _run_alpha(inputs: list[Path], params: dict[str, Any], out_dir: Path | None)
 
 
 def _run_stitch_diff(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    import numpy as np
+
     if len(inputs) < 2:
         raise ConversionError("INVALID_INPUT", "img_stitch_diff requires at least 2 input images")
     mode = params["mode"]

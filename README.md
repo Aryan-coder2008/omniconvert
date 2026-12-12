@@ -2,7 +2,7 @@
 
 **Convert, inspect, and batch-process files on your PC.**
 
-OmniConvert brings **82 offline tools** into one Windows app. Use Studio in your browser for everyday conversions and batch jobs, or run the same tools from PowerShell.
+OmniConvert brings **91 tools** into one Windows app. Use Studio in your browser for everyday conversions and batch jobs, or run the same tools from PowerShell. Tools that use external engines list them in Studio.
 
 **[Download OmniConvert.exe for Windows x64](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.exe)**
 
@@ -38,7 +38,7 @@ Accepted inputs and output formats vary by tool. Run `inspect` to see the option
 
 **[Download OmniConvert.apk](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.apk)** from the latest GitHub Release.
 
-OmniConvert for Android includes 45 offline tools for images, documents, spreadsheets, ZIP/TAR archives, fonts, and utilities. The app shows the formats available on Android. Android conversion jobs support up to 24 MB of input and output.
+OmniConvert for Android includes video and audio editing, image conversion, on-device OCR, subtitle conversion, documents, spreadsheets, archives, fonts, and utilities. You can import files from the Android share sheet. Android conversion jobs support up to 24 MB of input and output.
 
 Open the repository in Android Studio and build the `androidApp` **debug** variant, or run `./gradlew assembleDebug` (Windows: `gradlew.bat assembleDebug`) from the repository root. The APK is created at `androidApp/build/outputs/apk/debug/androidApp-debug.apk`.
 

@@ -4,12 +4,23 @@ import mimetypes
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from omniconvert.engines import archives_fonts, data, documents, utils
+from omniconvert.engines import archives_fonts, data, documents, images, subtitles, utils
 from omniconvert.registry import list_tools, run_tool
 
 _UNAVAILABLE = {"util_pipeline", "arc_protect", "util_dedup_files", "util_privacy_scrub"}
 _UNAVAILABLE_SUFFIXES = {".7z", ".rar", ".woff2", "dir"}
 _UNAVAILABLE_CHOICES = {"7z", "woff2"}
+_ANDROID_IMAGE_TOOLS = {
+    "img_compress",
+    "img_contact_sheet",
+    "img_crop_pad",
+    "img_exif",
+    "img_frame",
+    "img_rotate_flip",
+    "img_to_pdf",
+    "img_tone",
+    "img_watermark",
+}
 _DESCRIPTIONS = {
     "arc_create": "Create a ZIP or TAR archive from files",
     "arc_extract": "Extract files from ZIP and TAR archives",
@@ -18,10 +29,32 @@ _DESCRIPTIONS = {
 }
 
 
+def encode_gif(folder, fps):
+    from PIL import Image
+
+    directory = Path(folder)
+    frames = []
+    try:
+        for path in sorted(directory.glob("frame-*.jpg")):
+            with Image.open(path) as frame:
+                frames.append(frame.convert("P", palette=Image.Palette.ADAPTIVE))
+        if not frames:
+            raise ValueError("No video frames were decoded.")
+        frames[0].save(
+            directory / "output.gif", save_all=True, append_images=frames[1:],
+            duration=round(1000 / fps), loop=0, disposal=2,
+        )
+    finally:
+        for frame in frames:
+            frame.close()
+
+
 def catalog():
     tools = []
     for tool in list_tools():
         if tool["id"] in _UNAVAILABLE:
+            continue
+        if tool["category"] == "IMG" and tool["id"] not in _ANDROID_IMAGE_TOOLS:
             continue
         tool["description"] = _DESCRIPTIONS.get(tool["id"], tool["description"])
         tool["accepts"] = [ext for ext in tool["accepts"] if ext not in _UNAVAILABLE_SUFFIXES]

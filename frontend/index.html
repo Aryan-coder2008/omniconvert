@@ -60,6 +60,10 @@
           <div class="banner ok" id="banner-ok" hidden role="status" aria-live="polite"></div>
           <div class="banner err" id="banner-err" hidden role="alert"></div>
         </div>
+        <div class="tool-filter-bar" id="tool-filter-bar" hidden>
+          <p class="card-sub" id="tool-filter-status" role="status"></p>
+          <button class="text-action" id="btn-toggle-tool-filter" type="button">Show all tools</button>
+        </div>
         <div class="visual-grid" id="visual-grid" aria-live="polite"></div>
       </section>
 
@@ -68,7 +72,7 @@
           <div class="card-head">
             <div>
               <h2 class="card-title">Batch Queue</h2>
-              <p class="card-sub">Local files ready and completed outputs</p>
+              <p class="card-sub">Files waiting to be converted</p>
             </div>
             <div class="queue-head-actions">
               <button class="btn btn-solid" id="btn-clear-queue" type="button" hidden>Clear</button>
@@ -110,6 +114,12 @@
               <div class="card-sub">Checking local engines...</div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section class="view-pane" id="pane-history" hidden aria-label="Conversion history">
+        <div class="card">
+          <div id="history-view-body" class="queue-body">No completed conversions yet.</div>
         </div>
       </section>
 
@@ -186,6 +196,13 @@
             <path d="M3 10h18"/>
           </svg>
           <span class="dock-label">Queue</span>
+        </button>
+        <button class="dock-tab" type="button" data-pane="history" aria-label="History" aria-pressed="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 7v5l3 2"/>
+          </svg>
+          <span class="dock-label">History</span>
         </button>
         <button class="dock-tab" type="button" data-pane="settings" aria-label="Settings" aria-pressed="false">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

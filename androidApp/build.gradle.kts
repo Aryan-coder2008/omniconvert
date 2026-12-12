@@ -12,8 +12,8 @@ android {
         minSdk = 24
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -42,6 +42,7 @@ chaquopy {
             install("html2text")
             install("markdownify")
             install("Pillow")
+            install("pysubs2")
             install("pypdf")
             install("reportlab")
             install("cryptography")
@@ -53,6 +54,8 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.12.0")
     implementation("androidx.webkit:webkit:1.15.0")
     implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.media3:media3-transformer:1.8.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }
 
 val stageOmniConvertAssets by tasks.registering(Copy::class) {
@@ -64,7 +67,7 @@ val stagePython by tasks.registering(Sync::class) {
     from(rootProject.file("omniconvert")) {
         into("omniconvert")
         exclude("**/__pycache__/**")
-        exclude("cli.py", "server.py", "__main__.py", "engines/media.py", "engines/images.py")
+        exclude("cli.py", "server.py", "__main__.py", "engines/desktop.py", "engines/media.py")
     }
     into(layout.buildDirectory.dir("stagedPython"))
 }

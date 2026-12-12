@@ -206,8 +206,12 @@ class TestOmniServer(unittest.TestCase):
         self.assertEqual(st, 200)
         tools_payload = json.loads(raw.decode("utf-8"))
         self.assertTrue(tools_payload["ok"])
-        self.assertEqual(tools_payload["count"], 82)
-        self.assertEqual(len(tools_payload["tools"]), 82)
+        self.assertEqual(tools_payload["count"], len(tools_payload["tools"]))
+        ids = {tool["id"] for tool in tools_payload["tools"]}
+        self.assertTrue({
+            "pdf_crop", "pdf_form_fill", "pdf_ocr", "doc_office_pdf", "sub_convert",
+            "sub_transcribe", "img_remove_background", "ebook_convert", "ebook_metadata",
+        }.issubset(ids))
 
         st, _, raw = self._request_raw("GET", "/api/tools?category=IMG&query=resize")
         self.assertEqual(st, 200)

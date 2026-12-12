@@ -11,6 +11,8 @@
     ['DATA', 'Data'],
     ['VID', 'Video'],
     ['AUD', 'Audio'],
+    ['SUB', 'Subtitles'],
+    ['BOOK', 'E-books'],
     ['ARC', 'Archives'],
     ['SEC', 'Security'],
   ];
@@ -71,7 +73,29 @@
         'var(--themes-light-text-primary)',
       ],
     },
+    {
+      id: 'violet',
+      name: 'Amethyst',
+      type: 'dark',
+      swatches: ['#c4a5ff', '#171225', '#221a34', '#f5ecff'],
+    },
+    {
+      id: 'teal',
+      name: 'Deep Teal',
+      type: 'dark',
+      swatches: ['#73e2d1', '#0d2024', '#152d32', '#e8faf7'],
+    },
+    {
+      id: 'rose',
+      name: 'Rose Paper',
+      type: 'light',
+      swatches: ['#a13965', '#f9eff2', '#fff8fa', '#321c28'],
+    },
   ];
+
+  const HISTORY_KEY = 'omniconvert-history';
+  const HISTORY_LIMIT = 50;
+  const HISTORY_ANDROID_DATA_LIMIT = 48 * 1024 * 1024;
 
   const QUICK_TARGETS = [
     { label: 'WEBP', tool: 'img_convert', cat: 'IMG' },
@@ -126,6 +150,20 @@
       suffix: '7Z, TTF, AES-256',
       art: `<div class="art-font-wrap"><span class="art-font-sample">Aa Bb</span><span class="art-font-badge">7Z &middot; WOFF</span></div>`,
     },
+    {
+      cat: 'SUB',
+      tool: 'sub_convert',
+      title: 'Subtitles',
+      suffix: 'SRT, VTT, ASS',
+      art: '<div class="widget-tool-title">00:01 → 00:04</div>',
+    },
+    {
+      cat: 'BOOK',
+      tool: 'ebook_convert',
+      title: 'E-books',
+      suffix: 'EPUB, MOBI, AZW3, FB2',
+      art: '<div class="widget-tool-title">EPUB</div>',
+    },
   ];
 
   const state = {
@@ -137,6 +175,7 @@
     healthError: '',
     presets: [],
     activeCat: 'all',
+    showAllTools: false,
     activePane: 'convert',
     selectedId: 'img_convert',
     selectedQuickLabel: 'WEBP',
@@ -144,6 +183,7 @@
     themeFilter: 'all',
     preserveOriginal: true,
     queue: [],
+    importingSharedFiles: false,
     historyLog: [],
     toolParams: {},
     busy: false,
@@ -171,9 +211,13 @@
     bannerOk: document.getElementById('banner-ok'),
     bannerErr: document.getElementById('banner-err'),
     visualGrid: document.getElementById('visual-grid'),
+    toolFilterBar: document.getElementById('tool-filter-bar'),
+    toolFilterStatus: document.getElementById('tool-filter-status'),
+    btnToggleToolFilter: document.getElementById('btn-toggle-tool-filter'),
     btnRunQueue: document.getElementById('btn-run-queue'),
     btnClearQueue: document.getElementById('btn-clear-queue'),
     queueViewBody: document.getElementById('queue-view-body'),
+    historyViewBody: document.getElementById('history-view-body'),
     swPreserve: document.getElementById('sw-preserve'),
     settingsOutputDir: document.getElementById('settings-output-dir'),
     settingsOutputChip: document.getElementById('settings-output-chip'),
@@ -226,6 +270,8 @@
     if (raw === 'data' || raw.includes('sheet') || raw.includes('code')) return 'DATA';
     if (raw === 'vid' || raw.startsWith('video')) return 'VID';
     if (raw === 'aud' || raw.startsWith('audio')) return 'AUD';
+    if (raw === 'sub' || raw.startsWith('subtitle')) return 'SUB';
+    if (raw === 'book' || raw.startsWith('e-book')) return 'BOOK';
     if (raw === 'arc' || raw.includes('archive') || raw.includes('font')) return 'ARC';
     if (raw === 'sec' || raw.includes('secur') || raw.includes('util') || raw.includes('privacy')) {
       return 'SEC';
@@ -498,17 +544,38 @@
 
   function renderQuickNodes() {
     const tool = getSelectedTool();
+    const android = window.OmniConvertAndroid?.isAndroid;
     const targetDisplay = getActiveTargetDisplay();
     dom.heroStatus.innerHTML = `QUICK CONVERT &middot; <strong>${escapeHtml(targetDisplay)}</strong>`;
     dom.heroTitle.textContent = tool ? tool.name : 'Quick Pipeline';
-    dom.quickNodes.innerHTML = QUICK_TARGETS.filter((q) => !window.OmniConvertAndroid?.isAndroid ||
+    dom.quickNodes.innerHTML = QUICK_TARGETS.filter((q) => !android ||
       (q.label !== '7Z' && state.tools.some((tool) => tool.id === q.tool))).map((q) => {
-      const isActive = state.selectedId === q.tool && targetDisplay === q.label;
-      return `<button class="fmt-node${isActive ? ' active' : ''}" type="button" data-quick-cat="${q.cat}" data-quick-tool="${q.tool}" data-quick-label="${q.label}" aria-pressed="${isActive}">${q.label}</button>`;
+      const label = android && q.tool === 'aud_convert' ? 'M4A' : q.label;
+      const isActive = state.selectedId === q.tool && targetDisplay === label;
+      return `<button class="fmt-node${isActive ? ' active' : ''}" type="button" data-quick-cat="${q.cat}" data-quick-tool="${q.tool}" data-quick-label="${label}" aria-pressed="${isActive}">${label}</button>`;
     }).join('');
   }
 
+  function matchingTools(inputNames) {
+    if (!inputNames.length) return [];
+    const androidBatch = window.OmniConvertAndroid?.isAndroid && inputNames.length > 1;
+    const specific = [];
+    const general = [];
+    for (const tool of state.tools) {
+      if (androidBatch && !tool.multi_input) continue;
+      const accepts = tool.accepts.map((ext) => ext.toLowerCase());
+      const extensions = accepts.filter((ext) => ext.startsWith('.'));
+      if (inputNames.every((name) => extensions.some((ext) => name.endsWith(ext)))) {
+        specific.push(tool);
+      } else if (accepts.includes('*')) {
+        general.push(tool);
+      }
+    }
+    return specific.length ? specific : general;
+  }
+
   function renderGrid() {
+    dom.toolFilterBar.hidden = true;
     if (state.toolsLoading) {
       dom.visualGrid.innerHTML =
         '<div class="empty-state grid-span-full"><div>Loading offline conversion tools...</div></div>';
@@ -519,8 +586,20 @@
       return;
     }
 
+    const inputNames = [...state.queue.map((item) => item.name), ...getLocalPaths()]
+      .map((path) => (path.split(/[\\/]/).pop() || '').toLowerCase());
+    const showMatches = inputNames.length > 0 && !state.showAllTools;
+    const matches = showMatches ? matchingTools(inputNames) : [];
+    if (inputNames.length) {
+      dom.toolFilterBar.hidden = false;
+      dom.toolFilterStatus.textContent = showMatches
+        ? `${matches.length} matching tool${matches.length === 1 ? '' : 's'} for ${inputNames.length} queued input${inputNames.length === 1 ? '' : 's'}`
+        : 'Browsing the tool catalog';
+      dom.btnToggleToolFilter.textContent = showMatches ? 'Show all tools' : 'Show matching tools';
+    }
+
     const activeTool = getSelectedTool();
-    if (state.activeCat === 'all') {
+    if (!showMatches && state.activeCat === 'all') {
       dom.visualGrid.innerHTML = FAMILY_CARDS.filter((fc) => !window.OmniConvertAndroid?.isAndroid ||
         state.tools.some((tool) => tool.category === fc.cat)).map((fc) => {
         const count =
@@ -537,10 +616,12 @@
       return;
     }
 
-    const filtered = state.tools.filter((t) => t.category === state.activeCat);
+    const filtered = showMatches ? matches : state.tools.filter((t) => t.category === state.activeCat);
     if (!filtered.length) {
-      dom.visualGrid.innerHTML =
-        '<div class="empty-state grid-span-full"><div>No tools available in this category.</div></div>';
+      const message = showMatches
+        ? 'No tool matches every queued input. Try a single file or files of the same type.'
+        : 'No tools available in this category.';
+      dom.visualGrid.innerHTML = `<div class="empty-state grid-span-full"><div>${message}</div></div>`;
       return;
     }
 
@@ -563,7 +644,7 @@
   function androidSelectedFile(item) {
     if (!window.OmniConvertAndroid?.isAndroid) return Promise.resolve(null);
     if (!item?.file || item.file.size > 24 * 1024 * 1024) {
-      return Promise.reject(new Error('Android image tools currently support files up to 24 MB.'));
+      return Promise.reject(new Error('Android tools support files up to 24 MB.'));
     }
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -605,7 +686,9 @@
   function renderQueue() {
     updateQueueSummary();
     const localPaths = getLocalPaths();
-    if (!state.queue.length && !localPaths.length && !state.historyLog.length) {
+    if (!state.queue.length && !localPaths.length) state.showAllTools = false;
+    renderGrid();
+    if (!state.queue.length && !localPaths.length) {
       dom.queueViewBody.textContent =
         'Queue is empty. Add files or click Load Sample on Convert to test locally.';
       return;
@@ -624,22 +707,51 @@
       );
     });
 
-    state.historyLog.forEach((entry) => {
-      const linksHtml = entry.links.length
-        ? `<div class="download-row">${entry.links
-            .map((l) =>
-              l.url
-                ? `<a class="download-link" href="${escapeHtml(l.url)}" download="${escapeHtml(l.name)}">Download ${escapeHtml(l.name)}</a>`
-                : `<span class="ok-chip">${escapeHtml(l.path || l.name)}</span>`
-            )
-            .join('')}</div>`
-        : '';
-      parts.push(
-        `<div class="queue-item"><div class="queue-item-meta"><span class="queue-item-name">${escapeHtml(entry.summary)}</span>${linksHtml}</div><span class="ok-chip is-ok">Done</span></div>`
-      );
-    });
-
     dom.queueViewBody.innerHTML = parts.join('');
+  }
+
+  function renderHistory() {
+    dom.historyViewBody.textContent = state.historyLog.length ? '' : 'No completed conversions yet.';
+    for (const entry of state.historyLog) {
+      const row = document.createElement('article');
+      row.className = 'queue-item';
+      const details = document.createElement('div');
+      details.className = 'queue-item-meta';
+      renderBannerLinks(details, entry.summary, entry.links);
+      details.firstElementChild.className = 'queue-item-name';
+      const time = document.createElement('time');
+      time.className = 'card-sub';
+      time.dateTime = entry.completedAt;
+      time.textContent = new Date(entry.completedAt).toLocaleString();
+      details.insertBefore(time, details.children[1] || null);
+      row.appendChild(details);
+      dom.historyViewBody.appendChild(row);
+    }
+  }
+
+  function recordConversion(summary, links) {
+    state.historyLog.unshift({ summary, links, completedAt: new Date().toISOString() });
+    state.historyLog.length = Math.min(state.historyLog.length, HISTORY_LIMIT);
+    let retainedAndroidData = 0;
+    for (const entry of state.historyLog) {
+      entry.links = entry.links.map((link) => {
+        if (!link.androidDataUrl) return link;
+        if (retainedAndroidData + link.androidDataUrl.length > HISTORY_ANDROID_DATA_LIMIT) {
+          return { name: link.name };
+        }
+        retainedAndroidData += link.androidDataUrl.length;
+        return link;
+      });
+    }
+    try {
+      const records = state.historyLog.map(({ summary, completedAt, links }) => ({
+        summary, completedAt, links: links.map(({ name }) => ({ name })),
+      }));
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(records));
+    } catch (_) {
+      // History is still available in this session if storage is unavailable.
+    }
+    if (state.activePane === 'history') renderHistory();
   }
 
   function formatStep(param) {
@@ -849,7 +961,7 @@
   function switchPane(pane) {
     state.activePane = pane;
     dom.pageTitle.textContent =
-      { convert: 'Convert', queue: 'Queue', settings: 'Settings', themes: 'Themes' }[pane] ||
+      { convert: 'Convert', queue: 'Queue', history: 'History', settings: 'Settings', themes: 'Themes' }[pane] ||
       'Convert';
     dom.catTabsWrap.hidden = pane !== 'convert';
     document.querySelectorAll('.view-pane').forEach((el) => {
@@ -863,6 +975,7 @@
     if (pane === 'convert') {
       requestAnimationFrame(() => positionCatUnderline(true));
     }
+    if (pane === 'history') renderHistory();
     requestAnimationFrame(() => positionSlider());
   }
 
@@ -958,8 +1071,37 @@
       const ext = extMatch ? extMatch[1].toUpperCase() : 'FILE';
       state.queue.push({ file, name: file.name, ext });
     }
+    state.showAllTools = false;
     renderQueue();
     toast(`${files.length} file(s) queued`);
+  }
+
+  async function importAndroidSharedFiles() {
+    if (state.importingSharedFiles) return;
+    state.importingSharedFiles = true;
+    const files = [];
+    let remaining = 24 * 1024 * 1024;
+    let error = '';
+    try {
+      while (true) {
+        const entry = JSON.parse(window.OmniConvertAndroid.readSharedInput(remaining));
+        if (!entry) break;
+        if (entry.error) {
+          error = entry.error;
+          continue;
+        }
+        const raw = atob(entry.base64);
+        const bytes = Uint8Array.from(raw, (char) => char.charCodeAt(0));
+        files.push(new File([bytes], entry.name, { type: entry.mime }));
+        remaining -= bytes.length;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      if (files.length || error) switchPane('convert');
+      addFilesToQueue(files);
+      if (error) showError(error);
+    } finally {
+      state.importingSharedFiles = false;
+    }
   }
 
   function crc32Bytes(bytes) {
@@ -1142,8 +1284,10 @@
 
     if (id === 'pdf_merge') {
       files.push(makeSamplePdfFile('sample_part1.pdf', 'Part 1'), makeSamplePdfFile('sample_part2.pdf', 'Part 2'));
-    } else if (id === 'docx_convert') {
+    } else if (id === 'docx_convert' || id === 'doc_office_pdf') {
       files.push(makeSampleDocxFile());
+    } else if (id === 'sub_convert') {
+      files.push(new File(['1\n00:00:00,000 --> 00:00:02,000\nSample subtitle\n'], 'sample.srt', { type: 'application/x-subrip' }));
     } else if (id === 'doc_rst_convert') {
       files.push(new File(['Sample Title\n============\n\nOffline RST text.\n'], 'sample_notes.rst', { type: 'text/plain' }));
     } else if (id === 'doc_html_extract') {
@@ -1202,6 +1346,7 @@
       const extMatch = file.name.match(/\.([^.]+)$/);
       return { file, name: file.name, ext: extMatch ? extMatch[1].toUpperCase() : 'FILE' };
     });
+    state.showAllTools = false;
     renderQueue();
     toast(`${state.queue.length} sample file(s) queued`);
   }
@@ -1237,14 +1382,32 @@
     return clean;
   }
 
-  async function postRunRequest(tool, useBatch) {
+  async function postRunRequest(tool, useBatch, queuedFiles, localPaths) {
     const params = buildEffectiveParams(tool);
-    const localPaths = getLocalPaths();
     if (window.OmniConvertAndroid?.isAndroid) {
+      const nativeMethod = {
+        'Media3 Transformer': 'runMedia',
+        'Android PDF / ML Kit': 'runDocument',
+      }[tool.engine];
+      if (nativeMethod) {
+        if (queuedFiles.length !== 1) throw new Error('Select one file at a time.');
+        const input = await androidSelectedFile(queuedFiles[0]);
+        const response = JSON.parse(window.OmniConvertAndroid[nativeMethod](
+          tool.id, input.dataUrl, input.name, JSON.stringify(params)
+        ));
+        if (response.ok) {
+          response.downloads = response.outputs.map((output) => ({
+            name: output.name,
+            androidDataUrl: output.data_url,
+            mime: output.data_url.slice(5, output.data_url.indexOf(';')),
+          }));
+        }
+        return response;
+      }
       if (!['img_convert', 'img_resize', 'img_inspect'].includes(tool.id)) {
-        const totalBytes = state.queue.reduce((sum, item) => sum + item.file.size, 0);
+        const totalBytes = queuedFiles.reduce((sum, item) => sum + item.file.size, 0);
         if (totalBytes > 24 * 1024 * 1024) throw new Error('Android jobs support up to 24 MB of input.');
-        const inputs = await Promise.all(state.queue.map(androidSelectedFile));
+        const inputs = await Promise.all(queuedFiles.map(androidSelectedFile));
         const response = JSON.parse(window.OmniConvertAndroid.runExtra(tool.id, JSON.stringify(inputs), JSON.stringify(params)));
         if (response.ok) {
           response.downloads = response.outputs.map((output) => ({
@@ -1255,8 +1418,8 @@
         }
         return response;
       }
-      if (state.queue.length !== 1) throw new Error('Select one file at a time in the Android edition.');
-      const item = await androidSelectedFile(state.queue[0]);
+      if (queuedFiles.length !== 1) throw new Error('Select one file at a time in the Android edition.');
+      const item = await androidSelectedFile(queuedFiles[0]);
       const response = JSON.parse(window.OmniConvertAndroid.run(tool.id, item.dataUrl, item.name, JSON.stringify(params)));
       if (response.ok && response.outputs?.length) {
         const output = response.outputs[0];
@@ -1268,11 +1431,11 @@
     }
     const endpoint = useBatch ? '/api/batch' : '/api/run';
 
-    if (state.queue.length > 0) {
+    if (queuedFiles.length > 0) {
       const form = new FormData();
       form.append('tool_id', tool.id);
       form.append('params', JSON.stringify(params));
-      for (const item of state.queue) {
+      for (const item of queuedFiles) {
         form.append('files', item.file, item.name);
       }
       if (localPaths.length) {
@@ -1299,6 +1462,7 @@
   }
 
   async function runConvert(forceBatch = false) {
+    if (state.busy) return;
     hideBanners();
     const tool = getSelectedTool();
     if (!tool) {
@@ -1306,8 +1470,9 @@
       return;
     }
 
+    const queuedFiles = [...state.queue];
     const localPaths = getLocalPaths();
-    const totalInputs = state.queue.length + localPaths.length;
+    const totalInputs = queuedFiles.length + localPaths.length;
     const requiresInput = tool.accepts.length > 0;
     if (requiresInput && totalInputs === 0) {
       showError(window.OmniConvertAndroid?.isAndroid
@@ -1319,7 +1484,7 @@
     const useBatch = Boolean(forceBatch || (!tool.multi_input && totalInputs > 1));
     setBusy(true);
     try {
-      const payload = await postRunRequest(tool, useBatch);
+      const payload = await postRunRequest(tool, useBatch, queuedFiles, localPaths);
       if (!payload || payload.ok === false) {
         const msg =
           payload?.error?.message || payload?.message || 'Conversion failed on local server.';
@@ -1332,7 +1497,28 @@
       const timing = payload.duration_ms !== undefined ? ` in ${payload.duration_ms} ms` : '';
       const summary = `Completed ${tool.name} (${outCount} output${outCount === 1 ? '' : 's'}${timing})`;
       showSuccess(summary, links, payload.data || null);
-      state.historyLog.unshift({ summary, links });
+      recordConversion(summary, links);
+
+      // Server batch results are in request order: uploaded files, then local paths.
+      const batchItems = useBatch ? payload.items : null;
+      const completedFiles = new Set(queuedFiles.filter((item, index) =>
+        !batchItems || batchItems[index]?.ok));
+      state.queue = state.queue.filter((item) => !completedFiles.has(item));
+
+      const completedPaths = new Map();
+      localPaths.forEach((path, index) => {
+        if (!batchItems || batchItems[queuedFiles.length + index]?.ok) {
+          completedPaths.set(path, (completedPaths.get(path) || 0) + 1);
+        }
+      });
+      if (completedPaths.size) {
+        dom.sheetLocalPaths.value = getLocalPaths().filter((path) => {
+          const count = completedPaths.get(path) || 0;
+          if (!count) return true;
+          completedPaths.set(path, count - 1);
+          return false;
+        }).join('\n');
+      }
       renderQueue();
       toast(`${tool.name} finished`);
     } catch (err) {
@@ -1404,6 +1590,16 @@
         dom.settingsOutputDir.closest('.setting-row').hidden = true;
         dom.swPreserve.closest('.setting-row').hidden = true;
         const payload = JSON.parse(window.OmniConvertAndroid.listTools());
+        if (window.OmniConvertAndroid.additionalImageExtensions) {
+          const extensions = JSON.parse(window.OmniConvertAndroid.additionalImageExtensions());
+          for (const tool of payload.tools) tool.accepts.push(...extensions);
+        }
+        if (window.OmniConvertAndroid.mediaTools) {
+          payload.tools.push(...JSON.parse(window.OmniConvertAndroid.mediaTools()));
+        }
+        if (window.OmniConvertAndroid.documentTools) {
+          payload.tools.push(...JSON.parse(window.OmniConvertAndroid.documentTools()));
+        }
         if (window.OmniConvertAndroid.extraTools) {
           payload.tools.push(...JSON.parse(window.OmniConvertAndroid.extraTools()));
         }
@@ -1567,6 +1763,7 @@
     dom.catTabs.addEventListener('click', (e) => {
       const btn = e.target.closest('.cat-tab');
       if (!btn) return;
+      state.showAllTools = Boolean(state.queue.length || getLocalPaths().length);
       state.activeCat = btn.dataset.cat;
       if (state.activeCat !== 'all') {
         const first = state.tools.find((t) => t.category === state.activeCat);
@@ -1592,6 +1789,15 @@
       const btn = e.target.closest('.fmt-node');
       if (!btn) return;
       pickQuickTarget(btn.dataset.quickCat, btn.dataset.quickTool, btn.dataset.quickLabel);
+    });
+
+    dom.btnToggleToolFilter.addEventListener('click', () => {
+      state.showAllTools = !state.showAllTools;
+      if (state.showAllTools) {
+        state.activeCat = 'all';
+        renderCats();
+      }
+      renderGrid();
     });
 
     dom.visualGrid.addEventListener('click', (e) => {
@@ -1657,7 +1863,10 @@
       renderGrid();
     });
 
-    dom.sheetLocalPaths.addEventListener('input', renderQueue);
+    dom.sheetLocalPaths.addEventListener('input', () => {
+      state.showAllTools = false;
+      renderQueue();
+    });
 
     dom.sheetParams.addEventListener('click', (e) => {
       const pill = e.target.closest('[data-param-choice]');
@@ -1827,6 +2036,12 @@
 
   function bootstrap() {
     try {
+      const records = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+      if (Array.isArray(records)) state.historyLog = records.slice(0, HISTORY_LIMIT);
+    } catch (_) {
+      /* ignore unreadable history */
+    }
+    try {
       const saved = localStorage.getItem('omniconvert-theme');
       const found = THEMES.find((t) => t.id === saved);
       if (found) applyTheme(found.id, found.name, true);
@@ -1859,5 +2074,8 @@
     fetchPresets();
   }
 
+  if (window.OmniConvertAndroid?.readSharedInput) {
+    window.omniImportSharedFiles = importAndroidSharedFiles;
+  }
   bootstrap();
 })();

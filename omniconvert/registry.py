@@ -172,6 +172,9 @@ def load_all_engines() -> list[str]:
         leaf = mod_info.name.rsplit(".", 1)[-1]
         if leaf.startswith("_"):
             continue
-        importlib.import_module(mod_info.name)
+        module = importlib.import_module(mod_info.name)
+        register_engine = getattr(module, f"register_{leaf}", None)
+        if register_engine is not None:
+            register_engine()
         loaded.append(mod_info.name)
     return loaded
