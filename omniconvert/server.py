@@ -18,6 +18,7 @@ import time
 import urllib.parse
 import uuid
 import wave
+from collections import OrderedDict
 from email.parser import BytesParser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -406,6 +407,8 @@ class OmniHTTPServer(ThreadingHTTPServer):
         default_output_dir: Path | None = None,
     ) -> None:
         self.token = token or secrets.token_urlsafe(32)
+        self.output_locations: OrderedDict[str, Path] = OrderedDict()
+        self.output_locations_lock = threading.Lock()
         repo_root = Path(__file__).resolve().parent.parent
         self.frontend_dir = (frontend_dir or (repo_root / "frontend")).resolve()
         self._owns_sessions_root = sessions_root is None
@@ -583,6 +586,9 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
             if raw_path == "/api/batch":
                 self._handle_batch()
                 return
+            if raw_path == "/api/show-output":
+                self._handle_show_output()
+                return
             if raw_path == "/api/presets":
                 self._handle_post_presets()
                 return
@@ -591,6 +597,39 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
             self._send_error_json(exc.code, exc.message)
         except Exception as exc:
             self._send_error_json("INTERNAL_ERROR", str(exc), HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _output_locations(self, outputs: list[str]) -> list[dict[str, str]]:
+        if not hasattr(os, "startfile"):
+            return []
+        locations = []
+        with self.server.output_locations_lock:
+            for output in dict.fromkeys(outputs):
+                try:
+                    path = Path(output).resolve()
+                    if not path.is_file():
+                        continue
+                except (OSError, RuntimeError):
+                    continue
+                output_id = secrets.token_urlsafe(18)
+                self.server.output_locations[output_id] = path
+                locations.append({"id": output_id, "folder": str(path.parent)})
+            while len(self.server.output_locations) > 1024:
+                self.server.output_locations.popitem(last=False)
+        return locations
+
+    def _handle_show_output(self) -> None:
+        output_id = _parse_json_dict(self._read_body()).get("id")
+        if not isinstance(output_id, str):
+            raise ConversionError("INVALID_INPUT", "Select an output to show its folder.")
+        with self.server.output_locations_lock:
+            path = self.server.output_locations.get(output_id)
+        if path is None or not path.is_file():
+            raise ConversionError("NOT_FOUND", "This output is unavailable. Convert the file again to show its folder.")
+        try:
+            os.startfile(str(path.parent))
+        except OSError as exc:
+            raise ConversionError("INVALID_INPUT", "Windows could not open this folder.") from exc
+        self._send_json(HTTPStatus.OK, {"ok": True})
 
     def _handle_health(self) -> None:
         ffmpeg_ok = find_binary("ffmpeg") is not None
@@ -665,6 +704,7 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
                 "outputs": res.outputs,
                 "download_urls": download_urls,
                 "downloads": downloads,
+                "output_locations": self._output_locations(res.outputs) if res.ok else [],
                 "data": res.data,
                 "duration_ms": res.duration_ms,
             },
@@ -751,6 +791,7 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
                 "outputs": all_outputs,
                 "download_urls": download_urls,
                 "downloads": downloads,
+                "output_locations": self._output_locations(all_outputs),
                 "items": items,
                 "errors": errors,
                 "duration_ms": total_ms,

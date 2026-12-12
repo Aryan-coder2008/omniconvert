@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -217,6 +218,28 @@ class TestOmniServer(unittest.TestCase):
         self.assertEqual(st, 200)
         filtered = json.loads(raw.decode("utf-8"))
         self.assertTrue(any(t["id"] == "img_resize" for t in filtered["tools"]))
+
+    def test_show_output_only_opens_a_saved_conversion_folder(self) -> None:
+        png = fixtures.make_png(self.tmp_path, "show-output.png")
+        out_dir = self.tmp_path / "Saved Files"
+        with patch.object(server.os, "startfile", create=True) as show_folder:
+            status, result = self._post_json("/api/run", {
+                "tool_id": "img_convert",
+                "local_paths": [str(png)],
+                "output_dir": str(out_dir),
+                "params": {"format": "JPG"},
+            })
+            self.assertEqual(status, 200)
+            location, = result["output_locations"]
+            self.assertEqual(location["folder"], str(out_dir))
+            status, _ = self._post_json("/api/show-output", {"id": location["id"]}, {"X-Omni-Token": "wrong"})
+            self.assertEqual(status, 403)
+            status, _ = self._post_json("/api/show-output", {"id": str(png)})
+            self.assertEqual(status, 404)
+            show_folder.assert_not_called()
+            status, result = self._post_json("/api/show-output", {"id": location["id"]})
+            self.assertEqual((status, result), (200, {"ok": True}))
+            show_folder.assert_called_once_with(str(out_dir))
 
     def test_inspect_multipart_and_local_paths(self) -> None:
         png = fixtures.make_png(self.tmp_path, "inspect_sample.png")

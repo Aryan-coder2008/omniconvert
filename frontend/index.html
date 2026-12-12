@@ -15,7 +15,6 @@
     <header class="app-header">
       <h1 class="app-title" id="page-title">Convert</h1>
       <div class="header-right">
-        <span class="queue-pill-count" id="hdr-queue" hidden></span>
         <button class="icon-btn" id="open-search" type="button" aria-label="Search tools">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"/>
@@ -25,40 +24,28 @@
       </div>
     </header>
 
-    <div class="cat-tabs-wrap" id="cat-tabs-wrap">
-      <div class="cat-tabs" id="cat-tabs" role="tablist" aria-label="Tool categories">
-        <div class="cat-underline" id="cat-underline" aria-hidden="true"></div>
-      </div>
-    </div>
-
     <main class="views-stage" id="main-content" tabindex="-1">
       <section class="view-pane active" id="pane-convert" aria-label="Convert tools">
-        <div class="hero-card" id="hero-card">
-          <div class="hero-stage">
-            <div class="hero-left">
-              <div class="hero-status" id="hero-status">QUICK CONVERT &middot; <strong>WEBP</strong></div>
-              <div class="format-nodes" id="quick-nodes" role="group" aria-label="Quick target formats"></div>
-            </div>
-            <button class="hero-run-sq" id="btn-hero-run" type="button" aria-label="Run quick conversion">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="20 6 9 17 4 12"/>
-              </svg>
-            </button>
+        <div class="file-drop" id="file-drop">
+          <input type="file" id="file-picker" hidden multiple>
+          <button class="file-drop-button" id="btn-add-files" type="button">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 15V3m-4 4 4-4 4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>
+            </svg>
+            <span class="file-drop-title" id="file-drop-title">Drop your file here</span>
+            <span class="file-drop-hint" id="file-drop-hint">or browse files</span>
+          </button>
+          <div class="file-drop-queue" id="file-drop-queue" hidden>
+            <p class="card-sub" id="drop-sub" role="status"></p>
+            <button class="text-action" id="btn-clear" type="button" hidden>Clear files</button>
           </div>
-          <div class="hero-foot">
-            <div>
-              <h2 class="hero-title" id="hero-title">Image Format Convert</h2>
-              <div class="hero-sub" id="drop-sub">No files queued. Drop files here or add input.</div>
-            </div>
-            <div class="hero-actions">
-              <input type="file" id="file-picker" class="sr-only" multiple aria-label="Select input files">
-              <button class="text-action" id="btn-add-files" type="button">Add Files</button>
-              <button class="text-action" id="btn-sample" type="button">Load Sample</button>
-              <button class="text-action" id="btn-clear" type="button" hidden>Clear</button>
-            </div>
+        </div>
+        <div class="banner ok" id="banner-ok" hidden role="status" aria-live="polite"></div>
+        <div class="banner err" id="banner-err" hidden role="alert"></div>
+        <div class="cat-tabs-wrap" id="cat-tabs-wrap">
+          <div class="cat-tabs" id="cat-tabs" role="tablist" aria-label="Tool categories">
+            <div class="cat-underline" id="cat-underline" aria-hidden="true"></div>
           </div>
-          <div class="banner ok" id="banner-ok" hidden role="status" aria-live="polite"></div>
-          <div class="banner err" id="banner-err" hidden role="alert"></div>
         </div>
         <div class="tool-filter-bar" id="tool-filter-bar" hidden>
           <p class="card-sub" id="tool-filter-status" role="status"></p>
@@ -79,7 +66,7 @@
               <button class="btn btn-accent" id="btn-run-queue" type="button">Run All</button>
             </div>
           </div>
-          <div id="queue-view-body" class="queue-body">Queue is empty. Add files or click Load Sample on Convert to test locally.</div>
+          <div id="queue-view-body" class="queue-body">Queue is empty. Add files on the Convert page.</div>
         </div>
       </section>
 

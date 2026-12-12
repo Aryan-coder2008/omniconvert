@@ -1,14 +1,18 @@
 package dev.omniconvert.app
 
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -184,6 +188,61 @@ class MainActivity : ComponentActivity() {
             }
             true
         } catch (_: Exception) { false }
+
+        @JavascriptInterface fun canSaveToDownloads(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+
+        @JavascriptInterface fun saveToDownloads(dataUrl: String, name: String, mime: String): String = try {
+            check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "Saving directly to Downloads requires Android 10 or later." }
+            val encoded = dataUrl.substringAfter("base64,", "")
+            require(encoded.isNotEmpty() && encoded.length <= 34 * 1024 * 1024) { "The output exceeds 24 MB or is empty." }
+            val bytes = Base64.decode(encoded, Base64.DEFAULT)
+            require(bytes.size in 1..(24 * 1024 * 1024)) { "The output exceeds 24 MB or is empty." }
+            val filename = safeFileName(name)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = checkNotNull(contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)) {
+                "Could not create a file in Downloads."
+            }
+            try {
+                checkNotNull(contentResolver.openOutputStream(uri)) { "Could not open the output file." }
+                    .use { it.write(bytes) }
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                check(contentResolver.update(uri, values, null, null) == 1) { "Could not finish saving the file." }
+            } catch (error: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw error
+            }
+            val savedName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: filename
+            JSONObject().put("ok", true).put("name", savedName).toString()
+        } catch (error: Exception) {
+            failure(error)
+        }
+
+        @JavascriptInterface fun showDownloads() {
+            mainHandler.post {
+                try {
+                    startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                                Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"))
+                        })
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        android.widget.Toast.makeText(this@MainActivity, "Open Downloads in your file manager.",
+                            android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
 
         @JavascriptInterface fun listTools(): String = """{"ok":true,"count":3,"tools":[{"id":"img_convert","name":"Image Format Convert","category":"IMG","description":"Convert common raster image formats","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif"],"multi_input":false,"params":[{"name":"format","kind":"choice","default":"WEBP","choices":["PNG","JPG","WEBP"]},{"name":"quality","kind":"int","default":90,"min":1,"max":100}]},{"id":"img_resize","name":"Image Resize","category":"IMG","description":"Resize images by width and height","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif"],"multi_input":false,"params":[{"name":"width","kind":"int","default":512,"min":1,"max":12000},{"name":"height","kind":"int","default":512,"min":1,"max":12000}]},{"id":"img_inspect","name":"Image Inspect","category":"IMG","description":"Inspect image dimensions and format","accepts":[".png",".jpg",".jpeg",".webp",".bmp",".gif"],"multi_input":false,"params":[]}]}"""
 
