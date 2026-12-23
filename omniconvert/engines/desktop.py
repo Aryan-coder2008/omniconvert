@@ -94,7 +94,8 @@ def _ebook_metadata(inputs, params, out_dir):
         return _publish("ebook_metadata", generated, dest)
 
 
-_BOOK_FORMATS = ("epub", "mobi", "azw3", "fb2")
+_BOOK_INPUTS = ("epub", "mobi", "azw3", "fb2")
+_BOOK_FORMATS = _BOOK_INPUTS + ("pdf", "txt", "docx", "html")
 _BOOK_METADATA = (
     ParamSpec("title", "Title", "str", ""),
     ParamSpec("authors", "Authors", "str", "", help="Separate multiple authors with &."),
@@ -130,15 +131,15 @@ _TOOLS = [
     ),
     ToolSpec(
         "ebook_convert", "BOOK", "Convert E-book",
-        "Convert unprotected e-books and import CBZ or CBR comics using calibre.",
-        "ebook-convert", tuple(f".{fmt}" for fmt in _BOOK_FORMATS) + (".cbz", ".cbr"),
+        "Convert unprotected e-books to EPUB, PDF, DOCX, HTML, or text, and import CBZ or CBR comics using calibre.",
+        "ebook-convert", tuple(f".{fmt}" for fmt in _BOOK_INPUTS) + (".cbz", ".cbr"),
         (ParamSpec("format", "Output format", "choice", "epub", choices=_BOOK_FORMATS),) + _BOOK_METADATA,
         _ebook_convert,
     ),
     ToolSpec(
         "ebook_metadata", "BOOK", "Edit E-book Metadata",
         "Write a new title, authors, or cover to a copy of an e-book using calibre.",
-        "ebook-meta", tuple(f".{fmt}" for fmt in _BOOK_FORMATS), _BOOK_METADATA, _ebook_metadata,
+        "ebook-meta", tuple(f".{fmt}" for fmt in _BOOK_INPUTS), _BOOK_METADATA, _ebook_metadata,
     ),
 ]
 

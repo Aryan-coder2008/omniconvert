@@ -1,4 +1,4 @@
-"""Tests for all 14 DATA tools in omniconvert.engines.data."""
+"""Tests for DATA tools in omniconvert.engines.data."""
 
 from __future__ import annotations
 
@@ -40,8 +40,9 @@ class TestDataEngine(unittest.TestCase):
             "data_sqlite",
             "data_diff",
             "data_schema_infer",
+            "data_table_pdf",
         }
-        self.assertEqual(len(self.specs), 14)
+        self.assertEqual(len(self.specs), 15)
         self.assertEqual({s.id for s in self.specs}, expected_ids)
         self.assertTrue(all(s.category == "DATA" for s in self.specs))
         loaded = registry.load_all_engines()
@@ -585,6 +586,27 @@ class TestDataEngine(unittest.TestCase):
             with self.assertRaises(ConversionError) as ctx:
                 registry.run_tool("data_schema_infer", bad_json, output_dir=out_dir)
             self.assertEqual(ctx.exception.code, "INVALID_INPUT")
+
+    def test_48_table_exports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            out_dir = d / "out"
+            src = d / "people.csv"
+            src.write_text("id,name\n1,Ada\n2,Bob\n", encoding="utf-8")
+
+            md_res = registry.run_tool("data_tabular_convert", src, params={"target": "md"}, output_dir=out_dir)
+            md_text = Path(md_res.outputs[0]).read_text(encoding="utf-8")
+            self.assertIn("| id | name |", md_text)
+            self.assertIn("| 1 | Ada |", md_text)
+
+            html_res = registry.run_tool("data_tabular_convert", src, params={"target": "html"}, output_dir=out_dir)
+            self.assertIn("<table>", Path(html_res.outputs[0]).read_text(encoding="utf-8"))
+
+            sql_res = registry.run_tool("data_tabular_convert", src, params={"target": "sql"}, output_dir=out_dir)
+            self.assertIn("INSERT INTO", Path(sql_res.outputs[0]).read_text(encoding="utf-8"))
+
+            pdf_res = registry.run_tool("data_table_pdf", src, params={"page_size": "a4"}, output_dir=out_dir)
+            self.assertTrue(Path(pdf_res.outputs[0]).read_bytes().startswith(b"%PDF"))
 
 
 if __name__ == "__main__":

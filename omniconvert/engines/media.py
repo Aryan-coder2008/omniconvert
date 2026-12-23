@@ -270,9 +270,25 @@ def _parse_hex_rgb(val: str, name: str) -> tuple[int, int, int]:
     return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
 
 
-def _run_ffmpeg(args: list[str], timeout: int = 300) -> None:
+def _append_even_scale(args: list[str]) -> list[str]:
+    even = "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+    updated = list(args)
+    if "-vf" in updated:
+        idx = updated.index("-vf")
+        updated[idx + 1] = f"{updated[idx + 1]},{even}"
+    else:
+        updated[-1:-1] = ["-vf", even]
+    return updated
+
+
+def _run_ffmpeg(args: list[str], timeout: int = 3600) -> None:
     ffmpeg = _require_bin("ffmpeg")
-    run_cmd([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *args], timeout=timeout)
+    encode_args = list(args)
+    if "-c:v" in encode_args and "-filter_complex" not in encode_args:
+        idx = encode_args.index("-c:v")
+        if idx + 1 < len(encode_args) and encode_args[idx + 1] not in ("copy", "libwebp_anim"):
+            encode_args = _append_even_scale(encode_args)
+    run_cmd([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *encode_args], timeout=timeout)
 
 
 # ---------------------------------------------------------------------------
@@ -447,6 +463,8 @@ def _vid_merge(inputs: list[Path], params: dict[str, Any], out_dir: Path | None)
 
         w0 = int(v0.get("width") or 1280)
         h0 = int(v0.get("height") or 720)
+        w0 -= w0 % 2
+        h0 -= h0 % 2
         fps0 = _stream_fps(v0)
         any_audio = any(_has_stream(info, "audio") for info in probes)
         args: list[str] = []
@@ -616,24 +634,25 @@ def _vid_transform(inputs: list[Path], params: dict[str, Any], out_dir: Path | N
     ext = src.suffix.lower() if src.suffix.lower().lstrip(".") in _VID_CODECS else ".mp4"
 
     with _temp_work_dir(out_dir, src) as (work_dir, out_root):
-        if srt_raw:
-            srt_src = require_valid_file(Path(srt_raw))
-            srt_copy = work_dir / "burn_subs.srt"
-            shutil.copy2(srt_src, srt_copy)
-            vfilters.append(f"subtitles=filename='{_escape_ffmpeg_filter_path(srt_copy)}'")
+        with tempfile.TemporaryDirectory(prefix="omni_subs_") as sub_tmp:
+            if srt_raw:
+                srt_src = require_valid_file(Path(srt_raw))
+                srt_copy = Path(sub_tmp) / "burn_subs.srt"
+                shutil.copy2(srt_src, srt_copy)
+                vfilters.append(f"subtitles=filename='{_escape_ffmpeg_filter_path(srt_copy)}'")
 
-        with _atomic_out(src, out_root, ext=ext, suffix="_transformed") as (tmp, out):
-            args = ["-i", str(src)]
-            if vfilters:
-                args.extend(["-vf", ",".join(vfilters)])
-            if afilters:
-                args.extend(["-af", ",".join(afilters)])
-            if vfilters or afilters:
-                args.extend(_video_codec_args(ext.lstrip("."), has_audio))
-            else:
-                args.extend(["-c", "copy"])
-            args.append(str(tmp))
-            _run_ffmpeg(args)
+            with _atomic_out(src, out_root, ext=ext, suffix="_transformed") as (tmp, out):
+                args = ["-i", str(src)]
+                if vfilters:
+                    args.extend(["-vf", ",".join(vfilters)])
+                if afilters:
+                    args.extend(["-af", ",".join(afilters)])
+                if vfilters or afilters:
+                    args.extend(_video_codec_args(ext.lstrip("."), has_audio))
+                else:
+                    args.extend(["-c", "copy"])
+                args.append(str(tmp))
+                _run_ffmpeg(args)
     return JobResult(True, "vid_transform", [str(out)], {"rotate": rotate, "flip": flip, "speed": speed, "burned_srt": bool(srt_raw)})
 
 

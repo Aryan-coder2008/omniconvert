@@ -25,10 +25,11 @@ def find_binary(name: str) -> str | None:
     exe = _exe_name(name)
     repo_root = Path(__file__).resolve().parent.parent
 
-    # Local bundled ./bin takes priority over global PATH.
-    for local in (Path.cwd() / "bin" / exe, repo_root / "bin" / exe):
-        if local.is_file():
-            return str(local.resolve())
+    # Bundled binaries next to the app take priority over PATH. Do not search the
+    # current working directory, which may contain an untrusted ffmpeg.exe.
+    local = repo_root / "bin" / exe
+    if local.is_file():
+        return str(local.resolve())
 
     found = shutil.which(name) or (shutil.which(exe) if exe != name else None)
     if found:

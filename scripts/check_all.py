@@ -16,15 +16,17 @@ VALIDATE_TOKENS_SCRIPT = Path(
         r"C:\Users\LENOVO\.gemini\config\skills\design-system\scripts\validate-tokens.cjs",
     )
 )
-EXPECTED_TOTAL_TOOLS = 82
+EXPECTED_TOTAL_TOOLS = 94
 EXPECTED_CATEGORIES = {
-    "IMG": 18,
-    "PDF": 15,
-    "DATA": 14,
+    "IMG": 19,
+    "PDF": 21,
+    "DATA": 15,
     "VID": 10,
     "AUD": 8,
     "ARC": 7,
     "SEC": 10,
+    "SUB": 2,
+    "BOOK": 2,
 }
 
 
@@ -49,7 +51,7 @@ def check_unittests() -> None:
 
 
 def check_registry_and_cli() -> None:
-    print("\n==> 2. Registry completeness (82 tools, 0 duplicate IDs) & CLI smoke checks")
+    print("\n==> 2. Registry completeness (94 tools, 0 duplicate IDs) & CLI smoke checks")
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
 
@@ -148,7 +150,7 @@ def main() -> int:
     except Exception as exc:
         print(f"\nCHECK FAILED: {exc}", file=sys.stderr)
         return 1
-    print("\nALL CHECKS PASSED (unittest + 82 tools/CLI + validate-tokens + zero em-dash).")
+    print("\nALL CHECKS PASSED (unittest + 94 tools/CLI + validate-tokens + zero em-dash).")
     return 0
 
 

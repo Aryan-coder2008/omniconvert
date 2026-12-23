@@ -1,4 +1,4 @@
-"""Data, config, spreadsheet, SQLite, diff, and schema inference engine (14 tools)."""
+"""Data, config, spreadsheet, SQLite, diff, and schema inference engine."""
 
 from __future__ import annotations
 
@@ -50,6 +50,20 @@ def _read_text(path: Path) -> str:
         return path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as exc:
         raise ConversionError("INVALID_INPUT", f"Unable to read UTF-8 text from '{path.name}': {exc}") from exc
+
+
+def _write_bytes_atomic(out_path: Path, data: bytes) -> Path:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=out_path.parent, prefix=".tmp_omni_", suffix=out_path.suffix)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.replace(tmp_path, out_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return out_path
 
 
 def _write_text_atomic(out_path: Path, text: str) -> Path:
@@ -307,6 +321,23 @@ def _run_yaml_toml_xml(inputs: list[Path], params: dict[str, Any], out_dir: Path
     return _convert_structured(src, out_dir, src_fmt, params["target"], params)
 
 
+def _unique_headers(names: list[str]) -> list[str]:
+    seen: dict[str, int] = {}
+    cols: list[str] = []
+    for idx, name in enumerate(names, start=1):
+        base = name.strip() or f"col_{idx}"
+        count = seen.get(base, 0) + 1
+        seen[base] = count
+        cols.append(base if count == 1 else f"{base}_{count}")
+    return cols
+
+
+def _cell_value(value: Any) -> Any:
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False)
+    return value
+
+
 def _rows_from_records(records: list[Any]) -> tuple[list[str], list[dict[str, Any]]]:
     cols: list[str] = []
     seen: set[str] = set()
@@ -319,7 +350,7 @@ def _rows_from_records(records: list[Any]) -> tuple[list[str], list[dict[str, An
             if ks not in seen:
                 seen.add(ks)
                 cols.append(ks)
-        rows.append({str(k): v for k, v in item.items()})
+        rows.append({str(k): _cell_value(v) for k, v in item.items()})
     return cols, rows
 
 
@@ -331,8 +362,13 @@ def _read_tabular(path: Path, delimiter: str = "", sheet_name: str = "") -> tupl
         reader = csv.DictReader(io.StringIO(text), delimiter=delim)
         if not reader.fieldnames:
             raise ConversionError("INVALID_INPUT", f"No CSV/TSV header columns found in '{path.name}'")
-        cols = [c for c in reader.fieldnames if c is not None]
-        rows = [{col: row.get(col, "") for col in cols} for row in reader]
+        raw_cols = [c for c in reader.fieldnames if c is not None]
+        cols = _unique_headers(raw_cols)
+        rows = []
+        for idx, row in enumerate(csv.reader(io.StringIO(text), delimiter=delim)):
+            if idx == 0:
+                continue
+            rows.append({cols[i]: (row[i] if i < len(row) else "") for i in range(len(cols))})
         return cols, rows, fmt
     if fmt == "json":
         obj = _parse_json(_read_text(path))
@@ -380,6 +416,15 @@ def _run_tabular_convert(inputs: list[Path], params: dict[str, Any], out_dir: Pa
         rendered = _write_csv_text(cols, rows, "\t")
     elif target == "json":
         rendered = _dump_json(rows, indent=params["indent"])
+    elif target == "md":
+        rendered = _render_md_table(cols, rows)
+    elif target == "html":
+        rendered = _render_html_table(cols, rows)
+    elif target == "sql":
+        table_name = (params.get("table_name") or "").strip() or re.sub(r"[^A-Za-z0-9_]", "_", src.stem) or "exported_data"
+        if table_name[0].isdigit():
+            table_name = f"t_{table_name}"
+        rendered = _render_sql_inserts(cols, rows, table_name)
     else:
         rendered = "\n".join(json.dumps(_normalize_plain(r), ensure_ascii=False) for r in rows) + "\n"
     out_path = safe_out_path(src, out_dir, ext=target, overwrite=params["overwrite"])
@@ -417,7 +462,7 @@ def _populate_xlsx_ws(
         ws.freeze_panes = "A2"
     widths = [len(str(c)) for c in cols]
     for row in rows:
-        vals = [row.get(c) for c in cols]
+        vals = [_cell_value(row.get(c)) for c in cols]
         ws.append(vals)
         if auto_width:
             for i, val in enumerate(vals):
@@ -745,6 +790,18 @@ class _StrictHTMLValidator(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.tag_count += 1
         t = tag.lower()
+        optional_close = {
+            "li": {"li"},
+            "p": {"p"},
+            "dt": {"dt", "dd"},
+            "dd": {"dt", "dd"},
+            "tr": {"tr", "td", "th"},
+            "td": {"td", "th"},
+            "th": {"td", "th"},
+            "option": {"option"},
+        }
+        while self.stack and self.stack[-1] in optional_close.get(t, ()):
+            self.stack.pop()
         if t not in _HTML_VOID_TAGS:
             self.stack.append(t)
 
@@ -755,6 +812,9 @@ class _StrictHTMLValidator(HTMLParser):
         t = tag.lower()
         if t in _HTML_VOID_TAGS:
             return
+        optional = {"li", "p", "dt", "dd", "tr", "td", "th", "option", "thead", "tbody", "tfoot", "optgroup"}
+        while self.stack and self.stack[-1] != t and self.stack[-1] in optional:
+            self.stack.pop()
         if not self.stack or self.stack[-1] != t:
             raise ConversionError("INVALID_INPUT", f"Mismatched HTML closing tag </{tag}>")
         self.stack.pop()
@@ -766,6 +826,9 @@ def _validate_html_and_render(text: str, mode: str, indent: int) -> str:
     parser = _StrictHTMLValidator()
     parser.feed(text)
     parser.close()
+    optional = {"li", "p", "dt", "dd", "tr", "td", "th", "option", "thead", "tbody", "tfoot", "optgroup"}
+    while parser.stack and parser.stack[-1] in optional:
+        parser.stack.pop()
     if parser.stack:
         raise ConversionError("INVALID_INPUT", f"Unclosed HTML tag <{parser.stack[-1]}>")
     if parser.tag_count == 0:
@@ -774,8 +837,80 @@ def _validate_html_and_render(text: str, mode: str, indent: int) -> str:
         soup = BeautifulSoup(text, "html.parser")
         return soup.prettify()
     if mode == "minify":
-        return re.sub(r">\s+<", "><", re.sub(r"\s+", " ", text)).strip() + "\n"
+        parts = re.split(r"(<pre\b[^>]*>.*?</pre>|<textarea\b[^>]*>.*?</textarea>)", text, flags=re.I | re.S)
+        rendered = []
+        for idx, part in enumerate(parts):
+            if idx % 2:
+                rendered.append(part)
+            else:
+                rendered.append(re.sub(r">\s+<", "> <", re.sub(r"[ \t]*\n[ \t]*", " ", part)))
+        return "".join(rendered).strip() + "\n"
     return text
+
+
+def _minify_css_rules(text: str) -> str:
+    out: list[str] = []
+    depth = 0
+    in_str: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < len(text):
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+            while out and out[-1] == " ":
+                out.pop()
+            out.append("{")
+            i += 1
+            continue
+        if ch == "}":
+            depth = max(0, depth - 1)
+            while out and out[-1] == " ":
+                out.pop()
+            if out and out[-1] == ";":
+                out.pop()
+            out.append("}")
+            i += 1
+            continue
+        if ch == ";" and depth:
+            while out and out[-1] == " ":
+                out.pop()
+            out.append(";")
+            i += 1
+            continue
+        if ch == ":" and depth:
+            while out and out[-1] == " ":
+                out.pop()
+            out.append(":")
+            i += 1
+            while i < len(text) and text[i] == " ":
+                i += 1
+            continue
+        if ch.isspace():
+            if out and out[-1] not in " {;:\t\n" and out[-1] != " ":
+                out.append(" ")
+            i += 1
+            continue
+        if ch == " " and out and out[-1] in "{;:":
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out).strip()
 
 
 def _validate_css_and_render(text: str, mode: str, indent: int) -> str:
@@ -833,8 +968,7 @@ def _validate_css_and_render(text: str, mode: str, indent: int) -> str:
         raise ConversionError("INVALID_INPUT", "Invalid CSS: missing rule block '{...}'")
     if mode == "validate":
         return text
-    collapsed = re.sub(r"\s+", " ", no_comments).strip()
-    minified = re.sub(r"\s*([{}:;,])\s*", r"\1", collapsed).replace(";}", "}")
+    minified = _minify_css_rules(no_comments)
     if mode == "minify":
         return minified + "\n"
     pad = " " * max(indent, 2)
@@ -859,6 +993,37 @@ def _validate_css_and_render(text: str, mode: str, indent: int) -> str:
         else:
             buf += ch
     return "\n".join(pretty_lines) + "\n"
+
+
+def _collapse_sql_whitespace(text: str) -> str:
+    out: list[str] = []
+    in_str: str | None = None
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if ch == in_str:
+                if i + 1 < len(text) and text[i + 1] == in_str:
+                    out.append(text[i + 1])
+                    i += 2
+                    continue
+                in_str = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch.isspace():
+            if out and out[-1] != " ":
+                out.append(" ")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out).strip()
 
 
 def _validate_sql_and_render(text: str, mode: str, indent: int) -> str:
@@ -916,7 +1081,7 @@ def _validate_sql_and_render(text: str, mode: str, indent: int) -> str:
         return sqlparse.format(text, reindent=True, indent_width=max(indent, 1), keyword_case="upper")
     if mode == "minify":
         no_cmt = sqlparse.format(text, strip_comments=True, reindent=False)
-        return re.sub(r"\s+", " ", no_cmt).strip() + "\n"
+        return _collapse_sql_whitespace(no_cmt) + "\n"
     return text
 
 
@@ -1031,7 +1196,7 @@ def _run_table_clean(inputs: list[Path], params: dict[str, Any], out_dir: Path |
         seen_keys: set[tuple[Any, ...]] = set()
         deduped: list[dict[str, Any]] = []
         for r in rows:
-            key = tuple(r.get(c) for c in subset)
+            key = tuple(json.dumps(r.get(c), sort_keys=True, default=str) for c in subset)
             if key not in seen_keys:
                 seen_keys.add(key)
                 deduped.append(r)
@@ -1100,7 +1265,7 @@ def _open_sqlite_ro(path: Path) -> sqlite3.Connection:
     if header != b"SQLite format 3\x00":
         raise ConversionError("INVALID_INPUT", f"File '{path.name}' is not a valid SQLite 3 database")
     try:
-        conn = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
         conn.execute("PRAGMA schema_version").fetchone()
         return conn
     except sqlite3.Error as exc:
@@ -1118,6 +1283,10 @@ def _infer_sql_col_type(values: list[Any]) -> str:
             is_int = is_float = False
             break
         s = str(v).strip()
+        if re.fullmatch(r"-?0\d+", s):
+            is_int = False
+            is_float = False
+            continue
         try:
             int(s)
         except ValueError:
@@ -1403,6 +1572,46 @@ def _collect_dict_rows(schema: dict[str, Any], prefix: str = "", req_set: set[st
     return rows
 
 
+def _run_table_pdf(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, LETTER, landscape
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Table, TableStyle
+
+    src = inputs[0]
+    cols, rows, _ = _read_tabular(src)
+    page = landscape(A4 if params["page_size"] == "a4" else LETTER)
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=page, title=src.stem)
+    from omniconvert.engines.documents import _pdf_font_names
+    from reportlab.lib.styles import ParagraphStyle
+
+    body_font, bold_font, _mono = _pdf_font_names()
+    styles = getSampleStyleSheet()
+    header_style = ParagraphStyle("OmniTableHead", parent=styles["Heading5"], fontName=bold_font)
+    cell_style = ParagraphStyle("OmniTableCell", parent=styles["BodyText"], fontName=body_font)
+    from omniconvert.engines.documents import _pdf_text
+
+    header = [Paragraph(_pdf_text(str(c)), header_style) for c in cols]
+    body = [[Paragraph(_pdf_text("" if row.get(c) is None else str(row.get(c))), cell_style) for c in cols] for row in rows]
+    table = Table([header, *body], repeatRows=1)
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#94A3B8")),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
+    doc.build([table])
+    out_path = safe_out_path(src, out_dir, ext="pdf", suffix="_table", overwrite=params["overwrite"])
+    _write_bytes_atomic(out_path, buf.getvalue())
+    return JobResult(True, "data_table_pdf", [str(out_path)], {"rows": len(rows), "columns": cols})
+
+
 def _run_schema_infer(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
     src = inputs[0]
     fmt = _detect_fmt(src, allowed=("json", "jsonl", "csv", "tsv"))
@@ -1512,12 +1721,13 @@ def register_data() -> list[ToolSpec]:
             id="data_tabular_convert",
             category="DATA",
             name="CSV / TSV / JSON / JSONL",
-            description="Convert between CSV, TSV, JSON array, and JSONL (NDJSON).",
+            description="Convert between CSV, TSV, JSON, JSONL, Markdown, HTML, and SQL INSERT statements.",
             engine="stdlib-csv/json",
             accepts=(".csv", ".tsv", ".json", ".jsonl", ".ndjson"),
             params=(
-                ParamSpec("target", "Target Format", "choice", "json", choices=("csv", "tsv", "json", "jsonl")),
+                ParamSpec("target", "Target Format", "choice", "json", choices=("csv", "tsv", "json", "jsonl", "md", "html", "sql")),
                 ParamSpec("delimiter", "Custom Delimiter", "str", ""),
+                ParamSpec("table_name", "SQL Table Name", "str", ""),
                 ParamSpec("indent", "Indent Spaces", "int", 2, min_val=0, max_val=8),
                 ParamSpec("overwrite", "Overwrite Input", "bool", False),
             ),
@@ -1665,6 +1875,19 @@ def register_data() -> list[ToolSpec]:
                 ParamSpec("overwrite", "Overwrite Input", "bool", False),
             ),
             runner=_run_schema_infer,
+        ),
+        ToolSpec(
+            id="data_table_pdf",
+            category="DATA",
+            name="Table to PDF",
+            description="Convert CSV, TSV, JSON, JSONL, or XLSX tables into a PDF.",
+            engine="reportlab",
+            accepts=(".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xlsx", ".xlsm"),
+            params=(
+                ParamSpec("page_size", "Page Size", "choice", "a4", choices=("a4", "letter")),
+                ParamSpec("overwrite", "Overwrite Input", "bool", False),
+            ),
+            runner=_run_table_pdf,
         ),
     ]
     return register_many(specs)

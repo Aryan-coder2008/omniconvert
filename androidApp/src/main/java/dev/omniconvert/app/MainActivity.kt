@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -311,8 +314,25 @@ class MainActivity : ComponentActivity() {
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }
             }
-            return android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                 ?: throw IllegalArgumentException("Unsupported or corrupt image")
+            return applyExifOrientation(bytes, bitmap)
+        }
+
+        private fun applyExifOrientation(bytes: ByteArray, bitmap: Bitmap): Bitmap {
+            val orientation = try {
+                ExifInterface(bytes.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            } catch (_: Exception) {
+                ExifInterface.ORIENTATION_NORMAL
+            }
+            val degrees = when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> return bitmap
+            }
+            val matrix = Matrix().apply { postRotate(degrees) }
+            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         }
 
         private fun failure(error: Exception): String = """{"ok":false,"error":{"code":"INVALID_INPUT","message":${quote(error.message ?: "Conversion failed")}}}"""

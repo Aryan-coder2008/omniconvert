@@ -245,7 +245,7 @@ class TestToolsExternal(unittest.TestCase):
         self.assertTrue(Path(sevenz_path).is_file())
         self.assertIsNone(find_binary("definitely_missing_binary_omniconvert_xyz"))
 
-    def test_find_binary_prefers_local_bin_dir(self) -> None:
+    def test_find_binary_ignores_cwd_bin_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp) / "bin"
             bin_dir.mkdir()
@@ -257,8 +257,7 @@ class TestToolsExternal(unittest.TestCase):
                 found = find_binary("customtool")
             finally:
                 os.chdir(prev_cwd)
-            self.assertIsNotNone(found)
-            self.assertEqual(Path(found).resolve(), fake_exe.resolve())
+            self.assertIsNone(found)
 
     def test_run_cmd_success_error_timeout_missing_and_flags(self) -> None:
         proc = run_cmd([sys.executable, "-c", "print('ok')"])

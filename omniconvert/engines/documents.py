@@ -35,6 +35,8 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, LETTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Paragraph, Preformatted, SimpleDocTemplate, Spacer, Table, TableStyle
 
@@ -354,6 +356,102 @@ def _docx_to_blocks(doc: docx.document.Document) -> tuple[list[tuple[str, Any]],
     return blocks, counts
 
 
+_PDF_FONT_CMAPS: dict[str, set[int]] = {}
+
+
+def _font_cmap(font_path: Path) -> set[int]:
+    from fontTools.ttLib import TTCollection, TTFont as FTFont
+
+    if font_path.suffix.lower() == ".ttc":
+        font = TTCollection(str(font_path)).fonts[0]
+    else:
+        font = FTFont(str(font_path))
+    return set((font.getBestCmap() or {}).keys())
+
+
+def _register_pdf_font(name: str, font_path: Path) -> bool:
+    try:
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, str(font_path), subfontIndex=0))
+        _PDF_FONT_CMAPS[name] = _font_cmap(font_path)
+        return True
+    except Exception:
+        return False
+
+
+def _pdf_font_names() -> tuple[str, str, str]:
+    """Return body, bold, and mono font names that can draw non-Latin text when a system font exists."""
+    primary_candidates = [
+        Path(r"C:\Windows\Fonts\Nirmala.ttc"),
+        Path(r"C:\Windows\Fonts\segoeui.ttf"),
+        Path(r"C:\Windows\Fonts\arial.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
+        Path("/system/fonts/NotoSansDevanagari-Regular.ttf"),
+        Path("/system/fonts/NotoSans-Regular.ttf"),
+    ]
+    fallback_candidates = [
+        Path(r"C:\Windows\Fonts\segoeui.ttf"),
+        Path(r"C:\Windows\Fonts\arial.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/system/fonts/NotoSans-Regular.ttf"),
+        Path(r"C:\Windows\Fonts\Nirmala.ttc"),
+    ]
+    body = bold = None
+    primary_path: Path | None = None
+    for font_path in primary_candidates:
+        if font_path.is_file() and _register_pdf_font("OmniUnicode", font_path):
+            body = bold = "OmniUnicode"
+            primary_path = font_path
+            break
+    for font_path in fallback_candidates:
+        if not font_path.is_file():
+            continue
+        if primary_path and font_path.resolve() == primary_path.resolve():
+            continue
+        if _register_pdf_font("OmniFallback", font_path):
+            break
+    if body:
+        return body, bold or body, "Courier"
+    return "Helvetica", "Helvetica-Bold", "Courier"
+
+
+def _pdf_text(text: str) -> str:
+    """Escape text for ReportLab paragraphs and switch fonts when the primary face lacks a glyph."""
+    _pdf_font_names()
+    primary = "OmniUnicode" if "OmniUnicode" in _PDF_FONT_CMAPS else None
+    fallback = "OmniFallback" if "OmniFallback" in _PDF_FONT_CMAPS else None
+    if not primary:
+        return xml_escape(text)
+    primary_cmap = _PDF_FONT_CMAPS.get(primary, set())
+    fallback_cmap = _PDF_FONT_CMAPS.get(fallback or "", set())
+    pieces: list[str] = []
+    buf: list[str] = []
+    current: str | None = None
+
+    def flush() -> None:
+        if not buf:
+            return
+        chunk = xml_escape("".join(buf))
+        pieces.append(f'<font name="{current}">{chunk}</font>' if current else chunk)
+        buf.clear()
+
+    for ch in text:
+        code = ord(ch)
+        chosen = None
+        if code in primary_cmap or ch.isspace() or code < 128:
+            chosen = None
+        elif fallback and code in fallback_cmap:
+            chosen = fallback
+        if chosen != current:
+            flush()
+            current = chosen
+        buf.append(ch)
+    flush()
+    return "".join(pieces)
+
+
 def _blocks_to_pdf_bytes(
     blocks: list[tuple[str, Any]],
     page_size: str = "letter",
@@ -371,11 +469,12 @@ def _blocks_to_pdf_bytes(
         bottomMargin=0.75 * inch,
         title=title or "OmniConvert Document",
     )
+    body_font, bold_font, mono_font = _pdf_font_names()
     styles = getSampleStyleSheet()
     body_style = ParagraphStyle(
         "OmniBody",
         parent=styles["Normal"],
-        fontName="Helvetica",
+        fontName=body_font,
         fontSize=font_size,
         leading=round(font_size * 1.4, 1),
         spaceAfter=6,
@@ -389,7 +488,7 @@ def _blocks_to_pdf_bytes(
     code_style = ParagraphStyle(
         "OmniCode",
         parent=styles["Code"],
-        fontName="Courier",
+        fontName=mono_font,
         fontSize=max(8, font_size - 1),
         leading=round(max(8, font_size - 1) * 1.35, 1),
         leftIndent=8,
@@ -400,7 +499,7 @@ def _blocks_to_pdf_bytes(
         lvl: ParagraphStyle(
             f"OmniH{lvl}",
             parent=body_style,
-            fontName="Helvetica-Bold",
+            fontName=bold_font,
             fontSize=max(font_size + 1, font_size + 10 - (lvl * 2)),
             leading=max(font_size + 4, font_size + 13 - (lvl * 2)),
             spaceBefore=10,
@@ -411,15 +510,15 @@ def _blocks_to_pdf_bytes(
 
     story: list[Any] = []
     if title:
-        story.append(Paragraph(xml_escape(title), heading_styles[1]))
+        story.append(Paragraph(_pdf_text(title), heading_styles[1]))
     for kind, payload in blocks:
         if kind == "heading":
             lvl, text = payload
-            story.append(Paragraph(xml_escape(text), heading_styles.get(lvl, heading_styles[3])))
+            story.append(Paragraph(_pdf_text(text), heading_styles.get(lvl, heading_styles[3])))
         elif kind == "list_item":
-            story.append(Paragraph(f"&bull; {xml_escape(payload)}", body_style))
+            story.append(Paragraph(f"&bull; {_pdf_text(payload)}", body_style))
         elif kind == "quote":
-            story.append(Paragraph(xml_escape(payload), quote_style))
+            story.append(Paragraph(_pdf_text(payload), quote_style))
         elif kind == "code":
             story.append(Preformatted(payload, code_style))
         elif kind == "table":
@@ -428,7 +527,7 @@ def _blocks_to_pdf_bytes(
             if not cols:
                 continue
             norm = [
-                [Paragraph(xml_escape(cell), body_style) for cell in (r + [""] * (cols - len(r)))]
+                [Paragraph(_pdf_text(cell), body_style) for cell in (r + [""] * (cols - len(r)))]
                 for r in rows
             ]
             col_w = [doc.width / cols] * cols
@@ -446,7 +545,7 @@ def _blocks_to_pdf_bytes(
             story.append(tbl)
             story.append(Spacer(1, 8))
         else:
-            story.append(Paragraph(xml_escape(str(payload)), body_style))
+            story.append(Paragraph(_pdf_text(str(payload)), body_style))
 
     if not story:
         story.append(Spacer(1, 12))
@@ -653,6 +752,80 @@ def _run_pdf_duplex_fix(inputs: list[Path], params: dict[str, Any], out_dir: Pat
     return JobResult(True, "pdf_duplex_fix", [str(out_path)], {"mode": mode, "pages": len(writer.pages)})
 
 
+def _pdf_page_texts(reader: PdfReader) -> list[str]:
+    return [(page.extract_text() or "").strip() for page in reader.pages]
+
+
+def _run_pdf_export(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    src = inputs[0]
+    reader = _open_pdf(src, password=str(params.get("password") or ""))
+    fmt = params["format"]
+    pages = _pdf_page_texts(reader)
+    title = src.stem
+    if fmt == "md":
+        chunks = [f"# {title}", ""]
+        for idx, text in enumerate(pages, start=1):
+            chunks.extend([f"## Page {idx}", "", text or "_No extractable text on this page._", ""])
+        payload = "\n".join(chunks).strip() + "\n"
+        out_path = safe_out_path(src, out_dir, ext=".md", suffix="_export", overwrite=_overwrite_flag(params))
+        _write_bytes_atomic(out_path, payload.encode("utf-8"))
+    elif fmt == "html":
+        body = [f"<h1>{html.escape(title)}</h1>"]
+        for idx, text in enumerate(pages, start=1):
+            body.append(f"<h2>Page {idx}</h2>")
+            paras = [f"<p>{html.escape(line)}</p>" for line in text.splitlines() if line.strip()]
+            body.extend(paras or ["<p><em>No extractable text on this page.</em></p>"])
+        payload = _wrap_styled_html("\n".join(body), title, "light")
+        out_path = safe_out_path(src, out_dir, ext=".html", suffix="_export", overwrite=_overwrite_flag(params))
+        _write_bytes_atomic(out_path, payload.encode("utf-8"))
+    elif fmt == "docx":
+        blocks: list[tuple[str, Any]] = [("heading", (1, title))]
+        for idx, text in enumerate(pages, start=1):
+            blocks.append(("heading", (2, f"Page {idx}")))
+            for line in text.splitlines():
+                if line.strip():
+                    blocks.append(("para", line.strip()))
+        out_path = safe_out_path(src, out_dir, ext=".docx", suffix="_export", overwrite=_overwrite_flag(params))
+        _write_bytes_atomic(out_path, _blocks_to_docx_bytes(blocks))
+    else:
+        payload = "\n\n".join(pages).strip() + "\n"
+        out_path = safe_out_path(src, out_dir, ext=".txt", suffix="_export", overwrite=_overwrite_flag(params))
+        _write_bytes_atomic(out_path, payload.encode("utf-8"))
+    return JobResult(True, "pdf_export", [str(out_path)], {"format": fmt, "pages": len(pages)})
+
+
+def _run_pdf_render(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as exc:
+        raise ConversionError("MISSING_ENGINE", "PDF page rendering requires the pypdfium2 package.") from exc
+
+    src = inputs[0]
+    reader = _open_pdf(src, password=str(params.get("password") or ""))
+    selected = _parse_page_ranges(params["pages"], len(reader.pages), allow_all=True)
+    scale = parse_float(params["scale"], "scale", 0.5, 4.0)
+    fmt = params["format"]
+    ext = ".jpg" if fmt == "jpg" else ".png"
+    outputs: list[str] = []
+    password = str(params.get("password") or "")
+    pdf = pdfium.PdfDocument(str(src), password=password or None)
+    try:
+        for page_idx in selected:
+            page = pdf[page_idx]
+            bitmap = page.render(scale=scale)
+            image = bitmap.to_pil()
+            if fmt == "jpg":
+                image = image.convert("RGB")
+            out_path = safe_out_path(src, out_dir, ext=ext, suffix=f"_page_{page_idx + 1}", overwrite=_overwrite_flag(params))
+            buf = io.BytesIO()
+            image.save(buf, format="JPEG" if fmt == "jpg" else "PNG", quality=90)
+            _write_bytes_atomic(out_path, buf.getvalue())
+            outputs.append(str(out_path))
+    finally:
+        pdf.close()
+    return JobResult(True, "pdf_render", outputs, {"pages": len(outputs), "format": fmt, "scale": scale})
+
+
 def _run_pdf_extract_text(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) -> JobResult:
     src = inputs[0]
     reader = _open_pdf(src)
@@ -838,7 +1011,12 @@ def _run_pdf_stamp(inputs: list[Path], params: dict[str, Any], out_dir: Path | N
             c.setFillAlpha(opacity)
             c.translate(w / 2.0, h / 2.0)
             c.rotate(45)
-            c.setFont("Helvetica-Bold", font_size)
+            stamp_font, _, _ = _pdf_font_names()
+            fallback = "OmniFallback" if "OmniFallback" in pdfmetrics.getRegisteredFontNames() else stamp_font
+            primary_cmap = _PDF_FONT_CMAPS.get(stamp_font, set())
+            if any(ord(ch) not in primary_cmap and not ch.isspace() and ord(ch) >= 128 for ch in text):
+                stamp_font = fallback
+            c.setFont(stamp_font, font_size)
             c.drawCentredString(0, 0, text)
             c.restoreState()
         if page_numbers:
@@ -1228,7 +1406,7 @@ DOCUMENT_TOOLS: tuple[ToolSpec, ...] = (
         id="pdf_extract_text",
         category="PDF",
         name="Extract PDF Text",
-        description="Export text to TXT or Markdown",
+        description="Export PDF text to TXT or Markdown",
         engine="pypdf",
         accepts=(".pdf",),
         params=(
@@ -1372,6 +1550,34 @@ DOCUMENT_TOOLS: tuple[ToolSpec, ...] = (
             ParamSpec("page_size", "PDF Page Size", "choice", "letter", choices=("letter", "a4")),
         ),
         runner=_run_docx_convert,
+    ),
+    ToolSpec(
+        id="pdf_export",
+        category="PDF",
+        name="PDF to Markdown / HTML / DOCX",
+        description="Convert a PDF into Markdown, HTML, DOCX, or plain text.",
+        engine="pypdf+python-docx",
+        accepts=(".pdf",),
+        params=(
+            ParamSpec("format", "Output Format", "choice", "md", choices=("md", "html", "docx", "txt")),
+            ParamSpec("password", "PDF Password", "password", ""),
+        ),
+        runner=_run_pdf_export,
+    ),
+    ToolSpec(
+        id="pdf_render",
+        category="PDF",
+        name="PDF Pages to Images",
+        description="Render PDF pages to PNG or JPG images.",
+        engine="pypdfium2",
+        accepts=(".pdf",),
+        params=(
+            ParamSpec("format", "Image Format", "choice", "png", choices=("png", "jpg")),
+            ParamSpec("pages", "Pages", "str", "all"),
+            ParamSpec("scale", "Render Scale", "float", 2.0, min_val=0.5, max_val=4.0),
+            ParamSpec("password", "PDF Password", "password", ""),
+        ),
+        runner=_run_pdf_render,
     ),
 )
 

@@ -1406,7 +1406,7 @@
       return;
     }
 
-    const useBatch = Boolean(forceBatch || (!tool.multi_input && totalInputs > 1));
+    const useBatch = Boolean((forceBatch && !tool.multi_input) || (!tool.multi_input && totalInputs > 1));
     setBusy(true);
     try {
       const payload = await postRunRequest(tool, useBatch, queuedFiles, localPaths);

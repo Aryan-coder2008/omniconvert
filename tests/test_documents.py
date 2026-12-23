@@ -35,6 +35,8 @@ EXPECTED_DOC_TOOL_IDS = (
     "doc_html_extract",
     "doc_to_pdf",
     "docx_convert",
+    "pdf_export",
+    "pdf_render",
 )
 
 
@@ -562,6 +564,39 @@ class TestDocumentsEngine(unittest.TestCase):
             with self.assertRaises(ConversionError) as ctx_bad:
                 registry.run_tool("docx_convert", [bad_docx], {"format": "pdf"}, d / "bad_out")
             self.assertEqual(ctx_bad.exception.code, "INVALID_INPUT")
+
+    def test_pdf_export_and_render(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            src = _make_numbered_pdf(d, "notes.pdf", 2, prefix="Chapter")
+            md_res = registry.run_tool("pdf_export", [src], {"format": "md"}, d / "md")
+            md_text = Path(md_res.outputs[0]).read_text(encoding="utf-8")
+            self.assertIn("Chapter 1", md_text)
+            self.assertTrue(md_res.outputs[0].endswith(".md"))
+
+            html_res = registry.run_tool("pdf_export", [src], {"format": "html"}, d / "html")
+            self.assertIn("Chapter 2", Path(html_res.outputs[0]).read_text(encoding="utf-8"))
+
+            docx_res = registry.run_tool("pdf_export", [src], {"format": "docx"}, d / "docx")
+            built = docx.Document(docx_res.outputs[0])
+            self.assertTrue(any("Chapter 1" in p.text for p in built.paragraphs))
+
+            render_res = registry.run_tool("pdf_render", [src], {"format": "png", "pages": "1", "scale": 1.0}, d / "img")
+            self.assertEqual(len(render_res.outputs), 1)
+            with Image.open(render_res.outputs[0]) as im:
+                self.assertGreater(im.size[0], 10)
+                self.assertGreater(im.size[1], 10)
+
+    def test_unicode_pdf_keeps_devanagari(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            src = d / "hindi.md"
+            src.write_text("# नमस्ते\n\nयह एक परीक्षण है। Привет\n", encoding="utf-8")
+            res = registry.run_tool("doc_to_pdf", [src], {"page_size": "a4"}, d / "pdf")
+            text = "\n".join(page.extract_text() or "" for page in PdfReader(res.outputs[0]).pages)
+            self.assertNotIn("■", text)
+            self.assertIn("नमस्ते", text)
+            self.assertIn("Привет", text)
 
 
 if __name__ == "__main__":

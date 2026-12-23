@@ -1,6 +1,6 @@
 # OmniConvert
 
-OmniConvert is a local file-conversion toolkit for Windows and Android. It supports 91 Windows tools plus image, document, audio, video, OCR, subtitle, archive, and utility tools on Android.
+OmniConvert is a local file-conversion toolkit for Windows and Android. It supports 94 Windows tools plus image, document, audio, video, OCR, subtitle, archive, and utility tools on Android. New conversions include PDF to Markdown, HTML, or DOCX, PDF pages to images, tables to PDF, and CSV or JSON to Markdown, HTML, or SQL.
 
 ## Download
 

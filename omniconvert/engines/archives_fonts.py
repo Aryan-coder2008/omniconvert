@@ -242,6 +242,32 @@ def _build_tree(paths: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _publish_file(src: Path, dest: Path) -> None:
+    """Move a finished file into place, including when temp and output are on different drives."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(src, dest)
+    except OSError:
+        shutil.copy2(src, dest)
+        src.unlink(missing_ok=True)
+
+
+def _unique_arcname(name: str, seen: set[str]) -> str:
+    if name not in seen:
+        seen.add(name)
+        return name
+    path = Path(name)
+    stem, suffix = path.stem, path.suffix
+    parent = path.parent.as_posix()
+    for i in range(1, 10_000):
+        candidate_name = f"{stem}_{i}{suffix}"
+        candidate = candidate_name if parent in ("", ".") else f"{parent}/{candidate_name}"
+        if candidate not in seen:
+            seen.add(candidate)
+            return candidate
+    raise ConversionError("INVALID_INPUT", f"Too many duplicate archive names for {name}")
+
+
 def _create_archive_from_pairs(pairs: list[tuple[Path, str]], out_path: Path, fmt: str, level: int) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -295,7 +321,7 @@ def _create_archive_from_pairs(pairs: list[tuple[Path, str]], out_path: Path, fm
 
         if not tmp_arc.is_file():
             raise ConversionError("INVALID_INPUT", "Archive creation produced no output")
-        os.replace(tmp_arc, out_path)
+        _publish_file(tmp_arc, out_path)
         return count
 
 
@@ -321,16 +347,11 @@ def _collect_archive_pairs(inputs: list[Path], exclude_resolved: Path | None = N
                         pairs.append((child, arcname))
                     continue
                 has_children = True
-                if arcname not in seen_names:
-                    seen_names.add(arcname)
-                    pairs.append((child, arcname))
+                pairs.append((child, _unique_arcname(arcname, seen_names)))
             if not has_children and not pairs:
                 pairs.append((inp, root_name))
         else:
-            arcname = inp.name
-            if arcname not in seen_names:
-                seen_names.add(arcname)
-                pairs.append((inp, arcname))
+            pairs.append((inp, _unique_arcname(inp.name, seen_names)))
     return pairs
 
 
@@ -495,7 +516,7 @@ def _run_arc_protect(inputs: list[Path], params: dict[str, Any], out_dir: Path |
             cmd.append(str(tmp_arc))
             cmd.extend(str(p) for p in stage_root.iterdir())
             _run_7z_safe(cmd, password=password)
-            os.replace(tmp_arc, out_path)
+            _publish_file(tmp_arc, out_path)
         return JobResult(True, "arc_protect", [str(out_path)], {"mode": "encrypt", "format": fmt})
 
     # mode == "decrypt"

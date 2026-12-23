@@ -703,9 +703,10 @@ def _run_exif(inputs: list[Path], params: dict[str, Any], out_dir: Path | None) 
         _write_atomic_bytes(out, json.dumps(parsed, indent=2).encode("utf-8"))
         return JobResult(True, "img_exif", [str(out)], {"exif": parsed, "tag_count": len(parsed)})
 
-    clean = Image.frombytes(im.mode, im.size, im.tobytes())
-    if im.mode == "P":
-        pal = im.getpalette()
+    oriented = ImageOps.exif_transpose(im) or im
+    clean = Image.frombytes(oriented.mode, oriented.size, oriented.tobytes())
+    if oriented.mode == "P":
+        pal = oriented.getpalette()
         if pal is not None:
             clean.putpalette(pal)
     out = _save_image(clean, src, out_dir, _infer_format(src), suffix="_noexif", overwrite=params["overwrite"])

@@ -397,7 +397,11 @@ def _run_util_batch_rename(inputs: list[Path], params: dict[str, Any], out_dir: 
     include_dirs = bool(params["include_dirs"])
     recursive = bool(params["recursive"])
 
-    root_dir = inputs[0] if (len(inputs) == 1 and inputs[0].is_dir()) else inputs[0].parent
+    if len(inputs) == 1 and inputs[0].is_dir():
+        root_dir = inputs[0]
+    else:
+        parents = [p.parent.resolve() for p in inputs]
+        root_dir = Path(os.path.commonpath([str(p) for p in parents]))
     if undo:
         restored = _undo_manifest_ops(root_dir, "util_batch_rename")
         return JobResult(True, "util_batch_rename", [r["to"] for r in restored], {"undone": True, "count": len(restored)})
@@ -435,7 +439,13 @@ def _run_util_batch_rename(inputs: list[Path], params: dict[str, Any], out_dir: 
         new_name = f"{prefix}{stem}{suffix}{cnt_str}{ext}"
         if lowercase:
             new_name = new_name.lower()
-        if not new_name or any(ch in new_name for ch in ("/", "\\", "\x00")) or new_name in (".", ".."):
+        if (
+            not new_name
+            or any(ch in new_name for ch in '<>:"/\\|?*\x00')
+            or any(ord(ch) < 32 for ch in new_name)
+            or new_name in (".", "..")
+            or new_name.endswith((" ", "."))
+        ):
             raise ConversionError("SAFETY_BLOCK", f"Unsafe target filename: {new_name!r}")
         dest = ensure_inside(item.parent, item.parent / new_name)
         if dest != item:
@@ -455,13 +465,34 @@ def _run_util_batch_rename(inputs: list[Path], params: dict[str, Any], out_dir: 
     if dry_run:
         return JobResult(True, "util_batch_rename", [], {"dry_run": True, "plan": plan_records, "count": len(plan_records)})
 
+    file_plan = [(src, dst) for src, dst in planned if not src.is_dir()]
+    dir_plan = sorted(
+        [(src, dst) for src, dst in planned if src.is_dir()],
+        key=lambda pair: len(pair[0].parts),
+        reverse=True,
+    )
     hops: list[tuple[Path, Path, Path]] = []
-    for src, dst in planned:
-        tmp = src.with_name(f"__omni_ren_{uuid.uuid4().hex[:8]}_{src.name}")
-        src.rename(tmp)
-        hops.append((src, tmp, dst))
-    for _, tmp, dst in hops:
-        tmp.rename(dst)
+
+    def _rename_pairs(pairs: list[tuple[Path, Path]]) -> None:
+        local_hops: list[tuple[Path, Path, Path]] = []
+        for src, dst in pairs:
+            tmp = src.with_name(f"__omni_ren_{uuid.uuid4().hex[:8]}_{src.name}")
+            src.rename(tmp)
+            local_hops.append((src, tmp, dst))
+            hops.append((src, tmp, dst))
+        for _, tmp, dst in local_hops:
+            tmp.rename(dst)
+
+    try:
+        _rename_pairs(file_plan)
+        for src, dst in dir_plan:
+            _rename_pairs([(src, dst)])
+    except OSError as exc:
+        for src, tmp, dst in reversed(hops):
+            current = dst if dst.exists() else tmp
+            if current.exists() and not src.exists():
+                current.rename(src)
+        raise ConversionError("INVALID_INPUT", f"Batch rename failed and was rolled back: {exc}") from exc
 
     manifest_path = ensure_inside(root_dir, root_dir / _UNDO_FILENAME)
     root_res = root_dir.resolve()
@@ -612,6 +643,15 @@ def _run_util_split_join(inputs: list[Path], params: dict[str, Any], out_dir: Pa
     else:
         parts = sorted(inputs, key=lambda p: int(p.name.rsplit(".part", 1)[1]) if ".part" in p.name else 0)
 
+    numbers: list[int] = []
+    for part in parts:
+        match = re.match(rf"^{re.escape(base_name)}\.part(\d+)$", part.name)
+        if not match:
+            raise ConversionError("INVALID_INPUT", f"Part filename must end with .partNNN: {part.name}")
+        numbers.append(int(match.group(1)))
+    if numbers != list(range(1, len(numbers) + 1)):
+        raise ConversionError("INVALID_INPUT", f"Split parts are missing or out of order: {numbers}")
+
     out_path = safe_out_path(first.with_name(base_name), out_dir, overwrite=overwrite)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(out_path.parent), suffix=".join")
@@ -670,14 +710,22 @@ def _run_util_privacy_scrub(inputs: list[Path], params: dict[str, Any], out_dir:
                     _atomic_write_text(out_path, json.dumps(meta_before, indent=2))
                     return JobResult(True, "util_privacy_scrub", [str(out_path)], {"metadata": meta_before})
 
-                if im.mode == "P":
-                    clean = Image.new("P", im.size)
-                    if pal := im.getpalette():
-                        clean.putpalette(pal)
-                    clean.putdata(list(im.getdata()))
-                else:
-                    clean = Image.frombytes(im.mode, im.size, im.tobytes())
+                from PIL import ImageOps, ImageSequence
+
                 fmt = im.format or "PNG"
+                frames = []
+                for frame in ImageSequence.Iterator(im):
+                    oriented = ImageOps.exif_transpose(frame) or frame
+                    if oriented.mode == "P":
+                        clean_frame = Image.new("P", oriented.size)
+                        if pal := oriented.getpalette():
+                            clean_frame.putpalette(pal)
+                        clean_frame.putdata(list(oriented.getdata()))
+                    else:
+                        clean_frame = Image.frombytes(oriented.mode, oriented.size, oriented.tobytes())
+                    frames.append(clean_frame)
+                clean = frames[0]
+                extra_frames = frames[1:]
         except ConversionError:
             raise
         except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError) as exc:
@@ -688,7 +736,10 @@ def _run_util_privacy_scrub(inputs: list[Path], params: dict[str, Any], out_dir:
         os.close(fd)
         tmp_path = Path(tmp_name)
         try:
-            clean.save(tmp_path, format=fmt)
+            save_kw = {"format": fmt}
+            if extra_frames:
+                save_kw.update({"save_all": True, "append_images": extra_frames, "duration": 100, "loop": 0})
+            clean.save(tmp_path, **save_kw)
             os.replace(tmp_path, out_path)
         except (OSError, ValueError) as exc:
             if tmp_path.exists():

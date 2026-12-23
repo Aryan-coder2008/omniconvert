@@ -124,6 +124,33 @@ def _unique_dest(directory: Path, filename: str) -> Path:
     raise ConversionError("INVALID_INPUT", "Too many uploaded filename collisions")
 
 
+def _multipart_boundary(content_type: str) -> str:
+    for piece in content_type.split(";"):
+        item = piece.strip()
+        if item.lower().startswith("boundary="):
+            return item.split("=", 1)[1].strip().strip('"')
+    raise ConversionError("INVALID_INPUT", "Missing multipart boundary")
+
+
+def _raw_multipart_payloads(body: bytes, boundary: str) -> list[bytes]:
+    marker = b"--" + boundary.encode("utf-8", "replace")
+    payloads: list[bytes] = []
+    for chunk in body.split(marker)[1:]:
+        if chunk.startswith(b"--"):
+            break
+        if chunk.startswith(b"\r\n"):
+            chunk = chunk[2:]
+        elif chunk.startswith(b"\n"):
+            chunk = chunk[1:]
+        if chunk.endswith(b"\r\n"):
+            chunk = chunk[:-2]
+        elif chunk.endswith(b"\n"):
+            chunk = chunk[:-1]
+        separator = b"\r\n\r\n" if b"\r\n\r\n" in chunk else b"\n\n"
+        payloads.append(chunk.split(separator, 1)[1] if separator in chunk else b"")
+    return payloads
+
+
 def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], list[tuple[str, str, bytes]]]:
     """Parse multipart/form-data using stdlib email.parser.BytesParser."""
     if "boundary=" not in content_type.lower():
@@ -136,14 +163,15 @@ def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], li
     if not msg.is_multipart():
         raise ConversionError("INVALID_INPUT", "Malformed multipart/form-data payload")
 
+    raw_payloads = _raw_multipart_payloads(body, _multipart_boundary(content_type))
     fields: dict[str, str] = {}
     files: list[tuple[str, str, bytes]] = []
-    for part in msg.iter_parts():
+    for idx, part in enumerate(msg.iter_parts()):
         field_name = part.get_param("name", header="content-disposition")
         if not field_name:
             continue
         filename = part.get_filename()
-        payload = part.get_payload(decode=True)
+        payload = raw_payloads[idx] if idx < len(raw_payloads) else part.get_payload(decode=True)
         if payload is None:
             raw_p = part.get_payload()
             payload = raw_p.encode("utf-8") if isinstance(raw_p, str) else b""
@@ -260,7 +288,8 @@ def _inspect_single_file(path: Path, display_name: str | None = None) -> dict[st
             info["inspect_warning"] = exc.message
     elif ext in _FONT_EXTS:
         try:
-            res = run_tool("font_convert", [p], {"target": "inspect"})
+            with tempfile.TemporaryDirectory(prefix="omni_font_") as font_tmp:
+                res = run_tool("font_convert", [p], {"target": "inspect"}, output_dir=font_tmp)
             info.update({"kind": "font", **res.data})
         except ConversionError as exc:
             info["inspect_warning"] = exc.message
@@ -394,6 +423,7 @@ class OmniHTTPServer(ThreadingHTTPServer):
     """Loopback-only threaded HTTP server holding session, token, and path config."""
 
     daemon_threads = True
+    allow_reuse_address = False
 
     def __init__(
         self,
@@ -876,12 +906,14 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
 
         data = resolved.read_bytes()
         safe_disp_name = resolved.name.replace('"', "_")
+        ascii_name = safe_disp_name.encode("ascii", "replace").decode("ascii").replace("?", "_")
+        encoded_name = urllib.parse.quote(safe_disp_name)
         self._send_bytes(
             HTTPStatus.OK,
             data,
             _guess_mime(resolved),
             {
-                "Content-Disposition": f'attachment; filename="{safe_disp_name}"',
+                "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{encoded_name}",
                 "Cache-Control": "no-store",
             },
         )

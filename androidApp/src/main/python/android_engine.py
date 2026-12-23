@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from omniconvert.engines import archives_fonts, data, documents, images, subtitles, utils
 from omniconvert.registry import list_tools, run_tool
 
-_UNAVAILABLE = {"util_pipeline", "arc_protect", "util_dedup_files", "util_privacy_scrub"}
+_UNAVAILABLE = {"util_pipeline", "arc_protect", "util_dedup_files", "util_privacy_scrub", "pdf_render"}
 _UNAVAILABLE_SUFFIXES = {".7z", ".rar", ".woff2", "dir"}
 _UNAVAILABLE_CHOICES = {"7z", "woff2"}
 _ANDROID_IMAGE_TOOLS = {

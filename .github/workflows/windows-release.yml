@@ -44,10 +44,10 @@ jobs:
         shell: pwsh
         run: |
           $result = ./dist/OmniConvert.exe list --json | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or -not $result.ok -or $result.count -ne 91) {
-            throw 'The packaged app did not register all 91 tools.'
+          if ($LASTEXITCODE -ne 0 -or -not $result.ok -or $result.count -ne 94) {
+            throw 'The packaged app did not register all 94 tools.'
           }
-          foreach ($id in 'pdf_crop', 'sub_convert', 'sub_transcribe', 'ebook_convert') {
+          foreach ($id in 'pdf_crop', 'pdf_export', 'pdf_render', 'data_table_pdf', 'sub_convert', 'sub_transcribe', 'ebook_convert') {
             if ($id -notin $result.tools.id) { throw "Packaged tool missing: $id" }
           }
           $sample = Join-Path $env:RUNNER_TEMP 'omni-smoke.srt'
