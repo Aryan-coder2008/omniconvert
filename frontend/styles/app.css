@@ -1193,6 +1193,45 @@ select:disabled,
   opacity: 1;
 }
 
+.convert-timer {
+  position: absolute;
+  bottom: calc(var(--dock-toast-bottom) + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  z-index: var(--z-toast);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3-5);
+  border-radius: var(--radius-pill);
+  background: var(--surface-glass-bg);
+  backdrop-filter: var(--dock-toast-blur);
+  -webkit-backdrop-filter: var(--dock-toast-blur);
+  border: var(--border-thin) solid var(--surface-glass-border);
+  box-shadow: var(--surface-shadow-dock);
+  color: var(--color-text-primary);
+  max-width: calc(100% - var(--space-8));
+}
+
+.convert-timer[hidden] {
+  display: none;
+}
+
+.convert-timer-label {
+  font-size: var(--font-size-smdx);
+  font-weight: var(--font-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.convert-timer-value {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-smdx);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-accent);
+}
+
 /* Ctrl+K Search modal */
 .modal-backdrop {
   position: fixed;

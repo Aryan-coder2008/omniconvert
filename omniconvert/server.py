@@ -439,6 +439,8 @@ class OmniHTTPServer(ThreadingHTTPServer):
         self.token = token or secrets.token_urlsafe(32)
         self.output_locations: OrderedDict[str, Path] = OrderedDict()
         self.output_locations_lock = threading.Lock()
+        self.jobs: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self.jobs_lock = threading.Lock()
         repo_root = Path(__file__).resolve().parent.parent
         self.frontend_dir = (frontend_dir or (repo_root / "frontend")).resolve()
         self._owns_sessions_root = sessions_root is None
@@ -506,10 +508,13 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
         port = self.server.server_port
         return {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
 
-    def _verify_post_security(self) -> None:
+    def _verify_token(self) -> None:
         provided = self.headers.get("X-Omni-Token") or ""
         if not provided or not secrets.compare_digest(provided, self.server.token):
             raise ConversionError("SAFETY_BLOCK", "Missing or invalid X-Omni-Token header")
+
+    def _verify_post_security(self) -> None:
+        self._verify_token()
 
         host = (self.headers.get("Host") or "").strip().lower()
         if host and host not in self._allowed_hosts():
@@ -593,6 +598,10 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
             if raw_path.startswith("/api/download/"):
                 self._handle_download(raw_path)
                 return
+            if raw_path.startswith("/api/jobs/"):
+                self._verify_token()
+                self._handle_job_status(raw_path)
+                return
             if raw_path.startswith("/api/"):
                 self._send_error_json("NOT_FOUND", f"Unknown API endpoint: {raw_path}", HTTPStatus.NOT_FOUND)
                 return
@@ -615,6 +624,9 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
                 return
             if raw_path == "/api/batch":
                 self._handle_batch()
+                return
+            if raw_path == "/api/jobs":
+                self._handle_start_job()
                 return
             if raw_path == "/api/show-output":
                 self._handle_show_output()
@@ -713,9 +725,14 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
             if session_dir.exists():
                 shutil.rmtree(session_dir, ignore_errors=True)
 
-    def _handle_run(self) -> None:
-        _ensure_engines_loaded()
-        tool_id, params, inputs, session_id, out_dir, _ = self._extract_run_inputs(require_tool=True)
+    def _execute_run(
+        self,
+        tool_id: str,
+        params: dict[str, Any],
+        inputs: list[Path],
+        session_id: str | None,
+        out_dir: Path | None,
+    ) -> tuple[int, dict[str, Any]]:
         try:
             res = run_tool(tool_id, inputs, params, output_dir=out_dir)
             download_urls, downloads = _build_downloads(res.outputs, session_id, out_dir)
@@ -725,24 +742,26 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
         if session_id is not None and not download_urls:
             self._cleanup_session(session_id, out_dir)
             session_id = None
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": res.ok,
-                "tool_id": res.tool_id,
-                "session": session_id,
-                "outputs": res.outputs,
-                "download_urls": download_urls,
-                "downloads": downloads,
-                "output_locations": self._output_locations(res.outputs) if res.ok else [],
-                "data": res.data,
-                "duration_ms": res.duration_ms,
-            },
-        )
+        return HTTPStatus.OK, {
+            "ok": res.ok,
+            "tool_id": res.tool_id,
+            "session": session_id,
+            "outputs": res.outputs,
+            "download_urls": download_urls,
+            "downloads": downloads,
+            "output_locations": self._output_locations(res.outputs) if res.ok else [],
+            "data": res.data,
+            "duration_ms": res.duration_ms,
+        }
 
-    def _handle_batch(self) -> None:
-        _ensure_engines_loaded()
-        tool_id, params, inputs, session_id, out_dir, _ = self._extract_run_inputs(require_tool=True)
+    def _execute_batch(
+        self,
+        tool_id: str,
+        params: dict[str, Any],
+        inputs: list[Path],
+        session_id: str | None,
+        out_dir: Path | None,
+    ) -> tuple[int, dict[str, Any]]:
         try:
             spec = get_tool(tool_id)
 
@@ -789,44 +808,163 @@ class OmniRequestHandler(BaseHTTPRequestHandler):
         if succeeded == 0 and errors:
             self._cleanup_session(session_id, out_dir)
             first = errors[0]
-            self._send_json(
-                _error_status(first["code"]),
-                {
-                    "ok": False,
-                    "tool_id": tool_id,
-                    "session": None,
-                    "outputs": [],
-                    "download_urls": [],
-                    "downloads": [],
-                    "items": items,
-                    "errors": errors,
-                    "error": {"code": first["code"], "message": first["message"]},
-                    "duration_ms": total_ms,
-                },
-            )
-            return
+            return _error_status(first["code"]), {
+                "ok": False,
+                "tool_id": tool_id,
+                "session": None,
+                "outputs": [],
+                "download_urls": [],
+                "downloads": [],
+                "items": items,
+                "errors": errors,
+                "error": {"code": first["code"], "message": first["message"]},
+                "duration_ms": total_ms,
+            }
 
         if session_id is not None and not download_urls:
             self._cleanup_session(session_id, out_dir)
             session_id = None
 
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "tool_id": tool_id,
-                "session": session_id,
-                "succeeded": succeeded,
-                "failed": len(errors),
-                "outputs": all_outputs,
-                "download_urls": download_urls,
-                "downloads": downloads,
-                "output_locations": self._output_locations(all_outputs),
-                "items": items,
-                "errors": errors,
-                "duration_ms": total_ms,
-            },
+        return HTTPStatus.OK, {
+            "ok": True,
+            "tool_id": tool_id,
+            "session": session_id,
+            "succeeded": succeeded,
+            "failed": len(errors),
+            "outputs": all_outputs,
+            "download_urls": download_urls,
+            "downloads": downloads,
+            "output_locations": self._output_locations(all_outputs),
+            "items": items,
+            "errors": errors,
+            "duration_ms": total_ms,
+        }
+
+    def _handle_run(self) -> None:
+        _ensure_engines_loaded()
+        tool_id, params, inputs, session_id, out_dir, _ = self._extract_run_inputs(require_tool=True)
+        status, payload = self._execute_run(tool_id, params, inputs, session_id, out_dir)
+        self._send_json(status, payload)
+
+    def _handle_batch(self) -> None:
+        _ensure_engines_loaded()
+        tool_id, params, inputs, session_id, out_dir, _ = self._extract_run_inputs(require_tool=True)
+        status, payload = self._execute_batch(tool_id, params, inputs, session_id, out_dir)
+        self._send_json(status, payload)
+
+    def _job_snapshot(self, job: dict[str, Any]) -> dict[str, Any]:
+        elapsed_ms = int(round((time.perf_counter() - job["started"]) * 1000))
+        if job["status"] != "running" and job.get("elapsed_ms") is not None:
+            elapsed_ms = int(job["elapsed_ms"])
+        payload = {
+            "ok": True,
+            "job_id": job["id"],
+            "status": job["status"],
+            "elapsed_ms": elapsed_ms,
+            "tool_id": job["tool_id"],
+        }
+        if job["status"] != "running":
+            payload["result"] = job.get("result")
+            if job.get("error"):
+                payload["ok"] = False
+                payload["error"] = job["error"]
+        return payload
+
+    def _store_job(self, job: dict[str, Any]) -> None:
+        with self.server.jobs_lock:
+            self.server.jobs[job["id"]] = job
+            while len(self.server.jobs) > 32:
+                oldest_id, oldest = next(iter(self.server.jobs.items()))
+                if oldest["status"] == "running":
+                    break
+                self.server.jobs.pop(oldest_id, None)
+
+    def _run_conversion_job(
+        self,
+        job_id: str,
+        batch: bool,
+        tool_id: str,
+        params: dict[str, Any],
+        inputs: list[Path],
+        session_id: str | None,
+        out_dir: Path | None,
+    ) -> None:
+        started = time.perf_counter()
+        try:
+            if batch:
+                status, result = self._execute_batch(tool_id, params, inputs, session_id, out_dir)
+            else:
+                status, result = self._execute_run(tool_id, params, inputs, session_id, out_dir)
+            elapsed_ms = int(round((time.perf_counter() - started) * 1000))
+            if result.get("duration_ms") is None:
+                result["duration_ms"] = elapsed_ms
+            with self.server.jobs_lock:
+                job = self.server.jobs.get(job_id)
+                if job is None:
+                    return
+                job["elapsed_ms"] = elapsed_ms
+                job["result"] = result
+                job["http_status"] = status
+                if result.get("ok") is False:
+                    job["status"] = "error"
+                    job["error"] = result.get("error") or {"code": "INTERNAL_ERROR", "message": "Conversion failed."}
+                else:
+                    job["status"] = "done"
+        except ConversionError as exc:
+            elapsed_ms = int(round((time.perf_counter() - started) * 1000))
+            with self.server.jobs_lock:
+                job = self.server.jobs.get(job_id)
+                if job is None:
+                    return
+                job["status"] = "error"
+                job["elapsed_ms"] = elapsed_ms
+                job["error"] = {"code": exc.code, "message": exc.message}
+                job["result"] = {"ok": False, "error": job["error"], "duration_ms": elapsed_ms}
+        except Exception as exc:
+            elapsed_ms = int(round((time.perf_counter() - started) * 1000))
+            with self.server.jobs_lock:
+                job = self.server.jobs.get(job_id)
+                if job is None:
+                    return
+                job["status"] = "error"
+                job["elapsed_ms"] = elapsed_ms
+                job["error"] = {"code": "INTERNAL_ERROR", "message": str(exc)}
+                job["result"] = {"ok": False, "error": job["error"], "duration_ms": elapsed_ms}
+
+    def _handle_start_job(self) -> None:
+        _ensure_engines_loaded()
+        tool_id, params, inputs, session_id, out_dir, _ = self._extract_run_inputs(require_tool=True)
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        batch = query.get("batch", ["0"])[0].lower() in {"1", "true", "yes"}
+        job_id = secrets.token_urlsafe(12)
+        job = {
+            "id": job_id,
+            "status": "running",
+            "started": time.perf_counter(),
+            "elapsed_ms": 0,
+            "tool_id": tool_id,
+            "result": None,
+            "error": None,
+        }
+        self._store_job(job)
+        worker = threading.Thread(
+            target=self._run_conversion_job,
+            args=(job_id, batch, tool_id, params, inputs, session_id, out_dir),
+            daemon=True,
         )
+        worker.start()
+        self._send_json(HTTPStatus.ACCEPTED, self._job_snapshot(job))
+
+    def _handle_job_status(self, raw_path: str) -> None:
+        job_id = urllib.parse.unquote(raw_path[len("/api/jobs/") :]).strip()
+        if not job_id or "/" in job_id or "\\" in job_id:
+            raise ConversionError("INVALID_INPUT", "Invalid conversion job id")
+        with self.server.jobs_lock:
+            job = self.server.jobs.get(job_id)
+            snapshot = self._job_snapshot(job) if job is not None else None
+        if snapshot is None:
+            raise ConversionError("NOT_FOUND", "This conversion job is no longer available.")
+        self._send_json(HTTPStatus.OK, snapshot)
 
     def _handle_get_presets(self) -> None:
         with _PRESETS_LOCK:

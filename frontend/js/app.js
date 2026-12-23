@@ -117,6 +117,9 @@
     historyLog: [],
     toolParams: {},
     busy: false,
+    convertStartedAt: 0,
+    convertTimer: null,
+    convertHideTimer: null,
     toastTimer: null,
     lastFocused: null,
     releaseTrap: null,
@@ -174,6 +177,9 @@
     dockSlider: document.getElementById('dock-slider'),
     btnFab: document.getElementById('btn-fab'),
     toast: document.getElementById('glass-toast'),
+    convertTimer: document.getElementById('convert-timer'),
+    convertTimerLabel: document.getElementById('convert-timer-label'),
+    convertTimerValue: document.getElementById('convert-timer-value'),
     searchModal: document.getElementById('search-modal'),
     searchTitle: document.getElementById('search-title'),
     closeSearch: document.getElementById('close-search'),
@@ -1277,12 +1283,73 @@
     toast(`${state.queue.length} sample file(s) queued`);
   }
 
+  function formatClock(ms) {
+    const total = Math.max(0, Math.floor(Number(ms) / 1000));
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+    if (hours) {
+      return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+    }
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+  }
+
+  function formatNeeded(ms) {
+    const value = Math.max(0, Number(ms) || 0);
+    if (value < 1000) return `${Math.round(value)} ms`;
+    if (value < 60000) return `${(value / 1000).toFixed(1)} s`;
+    return formatClock(value);
+  }
+
+  function renderConvertTimer(label, value) {
+    if (!dom.convertTimer) return;
+    dom.convertTimer.hidden = false;
+    dom.convertTimerLabel.textContent = label;
+    dom.convertTimerValue.textContent = value;
+  }
+
+  function hideConvertTimer() {
+    if (state.convertHideTimer) {
+      clearTimeout(state.convertHideTimer);
+      state.convertHideTimer = null;
+    }
+    if (dom.convertTimer) dom.convertTimer.hidden = true;
+  }
+
+  function startConvertTimer(toolName) {
+    hideConvertTimer();
+    state.convertStartedAt = Date.now();
+    const tick = () => {
+      const elapsed = Date.now() - state.convertStartedAt;
+      renderConvertTimer(`Converting ${toolName}`, formatClock(elapsed));
+      if (state.busy) {
+        dom.btnRun.textContent = `Converting ${formatClock(elapsed)}`;
+      }
+    };
+    tick();
+    state.convertTimer = setInterval(tick, 250);
+  }
+
+  function stopConvertTimer(finalMs, ok) {
+    if (state.convertTimer) {
+      clearInterval(state.convertTimer);
+      state.convertTimer = null;
+    }
+    const elapsed = finalMs ?? (Date.now() - state.convertStartedAt);
+    renderConvertTimer(ok ? 'Time needed' : 'Stopped after', formatNeeded(elapsed));
+    state.convertHideTimer = setTimeout(hideConvertTimer, 8000);
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   function setBusy(isBusy) {
     state.busy = isBusy;
     dom.btnRun.disabled = isBusy;
     dom.btnRunQueue.disabled = isBusy;
     dom.btnRun.setAttribute('aria-busy', String(isBusy));
-    dom.btnRun.textContent = isBusy ? 'Converting...' : 'Convert Files';
+    if (!isBusy) dom.btnRun.textContent = 'Convert Files';
   }
 
   function buildEffectiveParams(tool) {
@@ -1307,55 +1374,100 @@
     return clean;
   }
 
+  async function waitForAndroidJob(startPayload) {
+    const started = typeof startPayload === 'string' ? JSON.parse(startPayload) : startPayload;
+    if (!started?.ok || !started.job_id) {
+      return started;
+    }
+    while (true) {
+      await sleep(200);
+      const status = JSON.parse(window.OmniConvertAndroid.conversionStatus(started.job_id));
+      if (status.elapsed_ms !== undefined) {
+        renderConvertTimer(dom.convertTimerLabel?.textContent || 'Converting', formatClock(status.elapsed_ms));
+      }
+      if (status.status === 'running') continue;
+      if (status.result) return status.result;
+      return {
+        ok: false,
+        error: status.error || { message: 'Conversion failed.' },
+        duration_ms: status.elapsed_ms,
+      };
+    }
+  }
+
+  function attachAndroidDownloads(tool, response) {
+    if (response.ok && response.outputs?.length) {
+      response.downloads = response.outputs.map((output) => ({
+        name: output.name,
+        androidDataUrl: output.data_url,
+        mime: output.data_url.slice(5, output.data_url.indexOf(';')),
+      }));
+    }
+    if (tool.id === 'img_inspect' && response.ok) response.data = { files: response.files };
+    return response;
+  }
+
+  async function waitForServerJob(jobId) {
+    while (true) {
+      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, {
+        headers: authHeaders(),
+      });
+      const status = await res.json();
+      if (status.elapsed_ms !== undefined && state.busy) {
+        renderConvertTimer(dom.convertTimerLabel?.textContent || 'Converting', formatClock(status.elapsed_ms));
+      }
+      if (status.status === 'running') {
+        await sleep(200);
+        continue;
+      }
+      if (status.result) return status.result;
+      return {
+        ok: false,
+        error: status.error || { message: 'Conversion failed on local server.' },
+        duration_ms: status.elapsed_ms,
+      };
+    }
+  }
+
   async function postRunRequest(tool, useBatch, queuedFiles, localPaths) {
     const params = buildEffectiveParams(tool);
     if (window.OmniConvertAndroid?.isAndroid) {
-      const nativeMethod = {
+      const nativeStart = {
+        'Media3 Transformer': 'startRunMedia',
+        'Android PDF / ML Kit': 'startRunDocument',
+      }[tool.engine];
+      const nativeSync = {
         'Media3 Transformer': 'runMedia',
         'Android PDF / ML Kit': 'runDocument',
       }[tool.engine];
-      if (nativeMethod) {
+      if (nativeStart) {
         if (queuedFiles.length !== 1) throw new Error('Select one file at a time.');
         const input = await androidSelectedFile(queuedFiles[0]);
-        const response = JSON.parse(window.OmniConvertAndroid[nativeMethod](
-          tool.id, input.dataUrl, input.name, JSON.stringify(params)
-        ));
-        if (response.ok) {
-          response.downloads = response.outputs.map((output) => ({
-            name: output.name,
-            androidDataUrl: output.data_url,
-            mime: output.data_url.slice(5, output.data_url.indexOf(';')),
-          }));
-        }
-        return response;
+        const bridge = window.OmniConvertAndroid;
+        const start = bridge[nativeStart]
+          ? bridge[nativeStart](tool.id, input.dataUrl, input.name, JSON.stringify(params))
+          : bridge[nativeSync](tool.id, input.dataUrl, input.name, JSON.stringify(params));
+        return attachAndroidDownloads(tool, await waitForAndroidJob(start));
       }
       if (!['img_convert', 'img_resize', 'img_inspect'].includes(tool.id)) {
         const totalBytes = queuedFiles.reduce((sum, item) => sum + item.file.size, 0);
         if (totalBytes > 24 * 1024 * 1024) throw new Error('Android jobs support up to 24 MB of input.');
         const inputs = await Promise.all(queuedFiles.map(androidSelectedFile));
-        const response = JSON.parse(window.OmniConvertAndroid.runExtra(tool.id, JSON.stringify(inputs), JSON.stringify(params)));
-        if (response.ok) {
-          response.downloads = response.outputs.map((output) => ({
-            name: output.name,
-            androidDataUrl: output.data_url,
-            mime: output.data_url.slice(5, output.data_url.indexOf(';')),
-          }));
-        }
-        return response;
+        const start = window.OmniConvertAndroid.startRunExtra
+          ? window.OmniConvertAndroid.startRunExtra(tool.id, JSON.stringify(inputs), JSON.stringify(params))
+          : window.OmniConvertAndroid.runExtra(tool.id, JSON.stringify(inputs), JSON.stringify(params));
+        return attachAndroidDownloads(tool, await waitForAndroidJob(start));
       }
       if (queuedFiles.length !== 1) throw new Error('Select one file at a time in the Android edition.');
       const item = await androidSelectedFile(queuedFiles[0]);
-      const response = JSON.parse(window.OmniConvertAndroid.run(tool.id, item.dataUrl, item.name, JSON.stringify(params)));
-      if (response.ok && response.outputs?.length) {
-        const output = response.outputs[0];
-        const mime = output.data_url.slice(5, output.data_url.indexOf(';'));
-        response.downloads = [{ name: output.name, androidDataUrl: output.data_url, mime }];
-      }
-      if (tool.id === 'img_inspect' && response.ok) response.data = { files: response.files };
-      return response;
+      const start = window.OmniConvertAndroid.startRun
+        ? window.OmniConvertAndroid.startRun(tool.id, item.dataUrl, item.name, JSON.stringify(params))
+        : window.OmniConvertAndroid.run(tool.id, item.dataUrl, item.name, JSON.stringify(params));
+      return attachAndroidDownloads(tool, await waitForAndroidJob(start));
     }
-    const endpoint = useBatch ? '/api/batch' : '/api/run';
+    const endpoint = `/api/jobs${useBatch ? '?batch=1' : ''}`;
 
+    let startRes;
     if (queuedFiles.length > 0) {
       const form = new FormData();
       form.append('tool_id', tool.id);
@@ -1366,24 +1478,25 @@
       if (localPaths.length) {
         form.append('local_paths', JSON.stringify(localPaths));
       }
-      const res = await fetch(endpoint, {
+      startRes = await fetch(endpoint, {
         method: 'POST',
         headers: authHeaders(),
         body: form,
       });
-      return res.json();
+    } else {
+      startRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          tool_id: tool.id,
+          local_paths: localPaths,
+          params,
+        }),
+      });
     }
-
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({
-        tool_id: tool.id,
-        local_paths: localPaths,
-        params,
-      }),
-    });
-    return res.json();
+    const started = await startRes.json();
+    if (!started?.ok || !started.job_id) return started;
+    return waitForServerJob(started.job_id);
   }
 
   async function runConvert(forceBatch = false) {
@@ -1408,8 +1521,12 @@
 
     const useBatch = Boolean((forceBatch && !tool.multi_input) || (!tool.multi_input && totalInputs > 1));
     setBusy(true);
+    startConvertTimer(tool.name);
+    let finishedOk = false;
+    let finishedMs = 0;
     try {
       const payload = await postRunRequest(tool, useBatch, queuedFiles, localPaths);
+      finishedMs = payload?.duration_ms ?? (Date.now() - state.convertStartedAt);
       if (!payload || payload.ok === false) {
         const msg =
           payload?.error?.message || payload?.message || 'Conversion failed on local server.';
@@ -1419,8 +1536,9 @@
 
       const links = extractDownloadLinks(payload);
       const outCount = links.length || (Array.isArray(payload.outputs) ? payload.outputs.length : 0);
-      const timing = payload.duration_ms !== undefined ? ` in ${payload.duration_ms} ms` : '';
+      const timing = ` in ${formatNeeded(finishedMs)}`;
       const summary = `Completed ${tool.name} (${outCount} output${outCount === 1 ? '' : 's'}${timing})`;
+      finishedOk = true;
       const folders = new Set();
       for (const location of payload.output_locations || []) {
         const folder = location.folder;
@@ -1455,8 +1573,10 @@
       renderQueue();
       toast(`${tool.name} finished`);
     } catch (err) {
+      finishedMs = Date.now() - state.convertStartedAt;
       showError(`Request failed: ${err?.message || 'Local server unreachable'}`);
     } finally {
+      stopConvertTimer(finishedMs, finishedOk);
       setBusy(false);
     }
   }

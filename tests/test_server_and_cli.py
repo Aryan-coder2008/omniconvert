@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -275,6 +276,43 @@ class TestOmniServer(unittest.TestCase):
         self.assertEqual([item["name"] for item in mp_data["files"]], ["up.png", "second.png", pdf.name])
         self.assertEqual(mp_data["files"][0]["width"], 64)
         self.assertEqual(mp_data["files"][2]["pages"], 2)
+
+    def test_background_job_reports_elapsed_time_and_result(self) -> None:
+        png = fixtures.make_png(self.tmp_path, "job.png")
+        status, started = self._post_json("/api/jobs", {
+            "tool_id": "img_convert",
+            "local_paths": [str(png)],
+            "output_dir": str(self.tmp_path / "job_out"),
+            "params": {"format": "WEBP"},
+        })
+        self.assertEqual(status, 202)
+        self.assertTrue(started["ok"])
+        self.assertEqual(started["status"], "running")
+        self.assertTrue(started["job_id"])
+
+        missing_token, _, raw = self._request_raw("GET", f"/api/jobs/{started['job_id']}")
+        self.assertEqual(missing_token, 403)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["error"]["code"], "SAFETY_BLOCK")
+
+        deadline = time.time() + 10
+        snapshot = started
+        while time.time() < deadline:
+            st, _, raw = self._request_raw(
+                "GET",
+                f"/api/jobs/{started['job_id']}",
+                headers={"X-Omni-Token": self.token},
+            )
+            self.assertEqual(st, 200)
+            snapshot = json.loads(raw.decode("utf-8"))
+            self.assertGreaterEqual(snapshot["elapsed_ms"], 0)
+            if snapshot["status"] != "running":
+                break
+            time.sleep(0.05)
+        self.assertEqual(snapshot["status"], "done")
+        self.assertTrue(snapshot["result"]["ok"])
+        self.assertEqual(snapshot["result"]["tool_id"], "img_convert")
+        self.assertTrue(Path(snapshot["result"]["outputs"][0]).is_file())
+        self.assertGreaterEqual(snapshot["result"]["duration_ms"], 0)
 
     def test_multipart_run_and_download_and_traversal_block(self) -> None:
         png = fixtures.make_png(self.tmp_path, "upload_me.png")

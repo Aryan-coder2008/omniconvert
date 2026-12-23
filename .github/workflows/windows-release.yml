@@ -64,7 +64,7 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $hash = (Get-FileHash -LiteralPath './dist/OmniConvert.exe' -Algorithm SHA256).Hash.ToLowerInvariant()
-          $notes = "Windows x64. The redesigned Studio starts with file selection, and Show in folder opens the converter output location. Tools that use FFmpeg, 7-Zip, LibreOffice, OCRmyPDF, Whisper, rembg, or calibre require those engines separately.`n`nOmniConvert.exe SHA-256: $hash"
+          $notes = "Windows x64. Conversions run in the background with a live timer, and dense PDFs can convert without the previous stream token limit. Tools that use FFmpeg, 7-Zip, LibreOffice, OCRmyPDF, Whisper, rembg, or calibre require those engines separately.`n`nOmniConvert.exe SHA-256: $hash"
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
             gh release create $tag --draft --verify-tag --title "OmniConvert $tag" --notes $notes --repo $env:GITHUB_REPOSITORY
@@ -112,7 +112,7 @@ jobs:
           body=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
           body="${body}
 
-          Android APK: the redesigned Convert screen puts file selection first. On Android 10 and later, save converted files to Downloads and use Show in folder to find them. This APK is signed with the CI runner's debug key. An APK signed with a different key requires a fresh install.
+          Android APK: conversions run in the background with a live timer, and dense PDFs can convert without the previous stream token limit. On Android 10 and later, save converted files to Downloads and use Show in folder to find them. This APK is signed with the CI runner's debug key. An APK signed with a different key requires a fresh install.
 
           OmniConvert.apk SHA-256: ${apk_hash}"
           gh release edit "$GITHUB_REF_NAME" --draft=false --notes "$body" --repo "$GITHUB_REPOSITORY"

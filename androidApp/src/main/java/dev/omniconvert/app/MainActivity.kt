@@ -32,14 +32,24 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var fileSelection: ValueCallback<Array<Uri>>? = null
     private val sharedInputs = ConcurrentLinkedQueue<Uri>()
+    private val conversionJobs = ConcurrentHashMap<String, ConversionJob>()
+    private val conversionExecutor = Executors.newSingleThreadExecutor()
     private lateinit var webView: WebView
+
+    private class ConversionJob(val startedAt: Long = System.currentTimeMillis()) {
+        @Volatile var status: String = "running"
+        @Volatile var result: String? = null
+        fun elapsedMs(): Long = (System.currentTimeMillis() - startedAt).coerceAtLeast(0)
+    }
     private val openFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         fileSelection?.onReceiveValue(uris?.toTypedArray())
         fileSelection = null
@@ -175,6 +185,47 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface fun runExtra(toolId: String, inputs: String, params: String): String =
             engine.callAttr("run", toolId, inputs, params, cacheDir.absolutePath).toString()
+
+        @JavascriptInterface fun startRun(toolId: String, dataUrl: String, name: String, params: String): String =
+            startConversionJob { run(toolId, dataUrl, name, params) }
+
+        @JavascriptInterface fun startRunExtra(toolId: String, inputs: String, params: String): String =
+            startConversionJob { runExtra(toolId, inputs, params) }
+
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+        @JavascriptInterface fun startRunMedia(toolId: String, dataUrl: String, name: String, params: String): String =
+            startConversionJob { runMedia(toolId, dataUrl, name, params) }
+
+        @JavascriptInterface fun startRunDocument(toolId: String, dataUrl: String, name: String, params: String): String =
+            startConversionJob { runDocument(toolId, dataUrl, name, params) }
+
+        @JavascriptInterface fun conversionStatus(jobId: String): String {
+            val job = conversionJobs[jobId]
+                ?: return JSONObject().put("ok", false).put("error", JSONObject().put("message", "This conversion job is no longer available.")).toString()
+            val payload = JSONObject()
+                .put("ok", true)
+                .put("job_id", jobId)
+                .put("status", job.status)
+                .put("elapsed_ms", job.elapsedMs())
+            val result = job.result
+            if (job.status != "running" && result != null) {
+                val parsed = try {
+                    JSONObject(result)
+                } catch (_: Exception) {
+                    JSONObject().put("ok", false).put("error", JSONObject().put("message", "Conversion failed."))
+                }
+                if (!parsed.has("duration_ms") || parsed.optLong("duration_ms") <= 0L) {
+                    parsed.put("duration_ms", job.elapsedMs())
+                }
+                payload.put("result", parsed)
+                if (!parsed.optBoolean("ok", false)) {
+                    payload.put("ok", false)
+                    payload.put("error", parsed.optJSONObject("error") ?: JSONObject().put("message", "Conversion failed."))
+                }
+            }
+            return payload.toString()
+        }
+
         @JavascriptInterface fun isAndroid(): Boolean = true
 
         @JavascriptInterface fun save(dataUrl: String, name: String, mime: String): Boolean = try {
@@ -335,6 +386,34 @@ class MainActivity : ComponentActivity() {
             return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         }
 
+        private fun startConversionJob(work: () -> String): String {
+            if (conversionJobs.values.any { it.status == "running" }) {
+                return JSONObject().put("ok", false).put("error", JSONObject().put("message", "A conversion is already running.")).toString()
+            }
+            val jobId = UUID.randomUUID().toString()
+            val job = ConversionJob()
+            conversionJobs[jobId] = job
+            conversionExecutor.execute {
+                val started = System.currentTimeMillis()
+                val raw = try {
+                    work()
+                } catch (error: Exception) {
+                    failure(error.cause as? Exception ?: error)
+                }
+                val parsed = try {
+                    JSONObject(raw)
+                } catch (_: Exception) {
+                    JSONObject().put("ok", false).put("error", JSONObject().put("message", "Conversion failed."))
+                }
+                if (!parsed.has("duration_ms") || parsed.optLong("duration_ms") <= 0L) {
+                    parsed.put("duration_ms", (System.currentTimeMillis() - started).coerceAtLeast(0))
+                }
+                job.result = parsed.toString()
+                job.status = if (parsed.optBoolean("ok", false)) "done" else "error"
+            }
+            return JSONObject().put("ok", true).put("job_id", jobId).put("status", "running").put("elapsed_ms", 0).toString()
+        }
+
         private fun failure(error: Exception): String = """{"ok":false,"error":{"code":"INVALID_INPUT","message":${quote(error.message ?: "Conversion failed")}}}"""
         private fun quote(text: String): String = org.json.JSONObject.quote(text)
     }
@@ -356,6 +435,7 @@ class MainActivity : ComponentActivity() {
         fileSelection?.onReceiveValue(null)
         fileSelection = null
         webView.destroy()
+        conversionExecutor.shutdownNow()
         super.onDestroy()
     }
 }

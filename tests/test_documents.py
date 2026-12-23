@@ -9,7 +9,8 @@ from pathlib import Path
 
 import docx
 from PIL import Image
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import ContentStream, DecodedStreamObject, NameObject
 from reportlab.pdfgen import canvas
 
 from omniconvert import registry
@@ -586,6 +587,26 @@ class TestDocumentsEngine(unittest.TestCase):
             with Image.open(render_res.outputs[0]) as im:
                 self.assertGreater(im.size[0], 10)
                 self.assertGreater(im.size[1], 10)
+
+    def test_dense_pdf_content_stream_within_raised_token_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            src = d / "dense.pdf"
+            writer = PdfWriter()
+            page = writer.add_blank_page(width=200, height=200)
+            stream = DecodedStreamObject()
+            stream.set_data(b"0 0 m\n" * 800_000)
+            page[NameObject("/Contents")] = stream
+            with src.open("wb") as handle:
+                writer.write(handle)
+
+            reader = PdfReader(str(src))
+            parsed = ContentStream(reader.pages[0].get_contents(), reader)
+            self.assertGreater(len(parsed.operations), 700_000)
+
+            res = registry.run_tool("pdf_extract_images", [src], {"pages": "all"}, d / "images")
+            self.assertTrue(res.ok)
+            self.assertEqual(res.data["images_extracted"], 0)
 
     def test_unicode_pdf_keeps_devanagari(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
