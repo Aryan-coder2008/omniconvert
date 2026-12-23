@@ -1,0 +1,128 @@
+:root {
+  --bg: #050507;
+  --card: #141519;
+  --line: rgba(255, 255, 255, 0.08);
+  --text: #f5f6f8;
+  --muted: #949aa6;
+  --accent: #4ade80;
+  --accent-ink: #0f2618;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at top, rgba(74, 222, 128, 0.12), transparent 32%),
+    var(--bg);
+  color: var(--text);
+  font-family: "Segoe UI", sans-serif;
+}
+
+.page {
+  width: min(880px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 48px 0 64px;
+}
+
+.hero { text-align: center; }
+
+.logo {
+  border-radius: 22px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+}
+
+.eyebrow {
+  margin: 18px 0 0;
+  color: var(--accent);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 12px;
+}
+
+h1 {
+  margin: 8px 0 10px;
+  font-size: clamp(36px, 6vw, 56px);
+}
+
+.lede, .muted, .meta, footer, .version { color: var(--muted); }
+
+.version {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.downloads {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 32px 0;
+}
+
+.download-card, .panel, .version-item {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+}
+
+.download-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 22px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.download-card:hover { border-color: rgba(74, 222, 128, 0.45); }
+
+.platform {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.download-card strong { font-size: 22px; }
+
+.panel { padding: 22px; margin-bottom: 16px; }
+
+h2 { margin: 0 0 12px; font-size: 18px; }
+
+pre {
+  margin: 0;
+  white-space: pre-wrap;
+  color: #d7dbe3;
+  font: 14px/1.5 Consolas, monospace;
+}
+
+.version-list { display: grid; gap: 10px; }
+
+.version-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  align-items: center;
+}
+
+.version-item a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+footer {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 28px;
+}
+
+footer a { color: var(--muted); }
+
+@media (max-width: 700px) {
+  .downloads, .version-item { grid-template-columns: 1fr; display: grid; }
+}

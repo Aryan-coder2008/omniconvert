@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OmniConvert Downloads</title>
+  <link rel="icon" href="favicon.ico">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <img class="logo" src="omniconvert-logo.png" alt="OmniConvert logo" width="88" height="88">
+      <p class="eyebrow">Local file converter</p>
+      <h1>OmniConvert</h1>
+      <p class="lede">Download the Windows app or Android APK. Files stay on your device.</p>
+      <p class="version" id="current-version">Loading the latest release…</p>
+    </header>
+
+    <section class="downloads" aria-label="Current downloads">
+      <a class="download-card" id="download-exe" href="https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.exe">
+        <span class="platform">Windows</span>
+        <strong>OmniConvert.exe</strong>
+        <span class="meta" id="exe-meta">Windows x64</span>
+      </a>
+      <a class="download-card" id="download-apk" href="https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.apk">
+        <span class="platform">Android</span>
+        <strong>OmniConvert.apk</strong>
+        <span class="meta" id="apk-meta">Android 7.0 and later</span>
+      </a>
+    </section>
+
+    <section class="panel">
+      <h2>Release notes</h2>
+      <pre id="release-notes">The latest published build will appear here.</pre>
+    </section>
+
+    <section class="panel">
+      <h2>All versions</h2>
+      <div id="version-list" class="version-list">
+        <p class="muted">Loading earlier releases…</p>
+      </div>
+    </section>
+
+    <footer>
+      <a href="https://github.com/Aryan-coder2008/omniconvert">Source on GitHub</a>
+      <a href="https://github.com/Aryan-coder2008/omniconvert/releases">GitHub Releases</a>
+    </footer>
+  </main>
+</body>
+</html>

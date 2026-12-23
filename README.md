@@ -4,6 +4,7 @@ OmniConvert is a local file-conversion toolkit for Windows and Android. It suppo
 
 ## Download
 
+- [Download page](https://aryan-coder2008.github.io/omniconvert/)
 - [Windows EXE](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.exe)
 - [Android APK](https://github.com/Aryan-coder2008/omniconvert/releases/latest/download/OmniConvert.apk)
 
@@ -33,4 +34,4 @@ python -m unittest discover -s tests -v
 
 For Android, open `androidApp` in Android Studio or run `gradlew.bat assembleDebug`.
 
-All processing is local on your device. See the [latest release](https://github.com/Aryan-coder2008/omniconvert/releases) for checksums and release notes.
+All processing is local on your device. See the [download page](https://aryan-coder2008.github.io/omniconvert/) or the [latest release](https://github.com/Aryan-coder2008/omniconvert/releases) for checksums and release notes.
